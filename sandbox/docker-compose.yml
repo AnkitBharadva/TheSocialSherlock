@@ -1,0 +1,43 @@
+# ═══════════════════════════════════════════════════════════════════════════════
+# Trinetra // Unified OSINT Intelligence Platform — Docker Compose
+# Services: PostgreSQL 16 (Central Vault), Qdrant (Vector Store)
+# Note: Application runs natively on host via venv (not containerized)
+# Note: Tor proxy decommissioned — using Cloudflare WARP on host OS
+# ═══════════════════════════════════════════════════════════════════════════════
+
+services:
+  # ─── PostgreSQL Database (Central Intelligence Vault) ────────────────────
+  postgres:
+    image: postgres:16-alpine
+    container_name: trinetra-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: trinetra_db
+      POSTGRES_USER: trinetra
+      POSTGRES_PASSWORD: trinetra_secret
+    ports:
+      - "5436:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U trinetra -d trinetra_db" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ─── Qdrant Vector Store (Semantic Embeddings) ───────────────────────────
+  qdrant:
+    image: qdrant/qdrant:latest
+    container_name: trinetra-qdrant
+    restart: unless-stopped
+    ports:
+      - "6333:6333"
+      - "6334:6334" # gRPC port
+    volumes:
+      - qdrant_data:/qdrant/storage
+
+volumes:
+  postgres_data:
+    driver: local
+  qdrant_data:
+    driver: local

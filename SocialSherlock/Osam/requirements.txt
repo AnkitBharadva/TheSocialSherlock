@@ -1,0 +1,8 @@
+scrapling>=0.3.7
+playwright>=1.49.0
+patchright>=1.60.0
+pydantic>=2.10.0
+python-dotenv>=1.0.1
+click>=8.1.7
+httpx>=0.28.0
+aiofiles>=24.1.0

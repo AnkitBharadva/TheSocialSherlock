@@ -1,0 +1,60 @@
+# Virtual Environments
+venv/
+.venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+*/venv/
+*/.venv/
+
+# Node dependencies & builds
+node_modules/
+*/node_modules/
+*/frontend/node_modules/
+*/frontend/dist/
+dist/
+build/
+
+# Python cache & build artifacts
+__pycache__/
+*/__pycache__/
+*/*/__pycache__/
+*/*/*/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+
+# Environment files and credentials
+.env
+.env.local
+.env.*.local
+*.env
+!.env.example
+*.log
+
+# OS & Editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+*.swp
+*.swo
+
+# Local database caches
+*.sqlite3
+pgdata/
+redisdata/
+miniodata/
+
+# Large model weights / archives
+*.bin
+*.pt
+*.onnx
+*.tar.gz
+*.zip
+*.7z

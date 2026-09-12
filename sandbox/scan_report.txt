@@ -1,0 +1,20 @@
+Total scans: 117
+Completed:   116
+
+URL                                                Last Crawled (UTC)        Crawls
+-------------------------------------------------------------------------------------
+https://www.urdupoint.com/                         2026-04-12 03:45:32       18
+https://jang.com.pk/                               2026-04-12 03:40:13       17
+https://www.brecorder.com/                         2026-04-12 03:39:48       1
+https://tribune.com.pk/pakistan                    2026-04-12 03:39:41       1
+https://dailytimes.com.pk/                         2026-04-12 03:39:41       1
+https://www.dawn.com/                              2026-04-12 03:39:41       2
+https://www.ndtv.com/                              2026-04-12 03:39:33       15
+https://www.indiatoday.in/                         2026-04-12 03:39:33       2
+https://www.firstpost.com/                         2026-04-12 03:39:33       15
+https://www.thehindu.com/                          2026-04-12 03:39:11       1
+https://www.hindustantimes.com/                    2026-04-12 03:39:11       1
+https://www.livemint.com/                          2026-04-12 03:39:11       3
+https://indianexpress.com/                         2026-04-12 03:39:03       18
+https://timesofindia.indiatimes.com/               2026-04-12 03:39:03       13
+https://www.bbc.com/news/live/cn4v0xm9y0kt         2026-04-12 03:39:03       8

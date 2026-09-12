@@ -1,0 +1,18 @@
+Total scans: 117
+Completed:   116
+
+[18x] 2026-04-12 03:45 UTC | https://www.urdupoint.com/
+[17x] 2026-04-12 03:40 UTC | https://jang.com.pk/
+[1x] 2026-04-12 03:39 UTC | https://www.brecorder.com/
+[1x] 2026-04-12 03:39 UTC | https://tribune.com.pk/pakistan
+[1x] 2026-04-12 03:39 UTC | https://dailytimes.com.pk/
+[2x] 2026-04-12 03:39 UTC | https://www.dawn.com/
+[15x] 2026-04-12 03:39 UTC | https://www.ndtv.com/
+[2x] 2026-04-12 03:39 UTC | https://www.indiatoday.in/
+[15x] 2026-04-12 03:39 UTC | https://www.firstpost.com/
+[1x] 2026-04-12 03:39 UTC | https://www.thehindu.com/
+[1x] 2026-04-12 03:39 UTC | https://www.hindustantimes.com/
+[3x] 2026-04-12 03:39 UTC | https://www.livemint.com/
+[18x] 2026-04-12 03:39 UTC | https://indianexpress.com/
+[13x] 2026-04-12 03:39 UTC | https://timesofindia.indiatimes.com/
+[8x] 2026-04-12 03:39 UTC | https://www.bbc.com/news/live/cn4v0xm9y0kt

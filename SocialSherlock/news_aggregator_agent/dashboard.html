@@ -1,0 +1,2568 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TRINETRA // OSINT Ground Truth &amp; Intelligence Workstation</title>
+    <!-- Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <!-- Cytoscape Graph Engine -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/cytoscape/3.28.1/cytoscape.min.js"></script>
+    <style>
+        :root {
+            /* Palette: Silver, Off-White, Black, Light Red, Light Orange */
+            --black: #080808;
+            --black-soft: #111111;
+            --graphite: #181818;
+            --charcoal: #222222;
+
+            --silver-100: #f4f4f2;
+            --silver-200: #deded9;
+            --silver-300: #b9b9b2;
+            --silver-400: #92928b;
+            --silver-500: #6f6f68;
+
+            --off-white: #f7f6f1;
+            --off-white-soft: #eeede7;
+
+            --red-light: #f3aaa4;
+            --red: #df756d;
+            --red-deep: #b84e48;
+
+            --orange-light: #f5c18a;
+            --orange: #e69a4d;
+            --orange-deep: #bd7130;
+
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.16);
+            --border-highlight: rgba(255, 255, 255, 0.28);
+
+            --text-primary: #f4f4f2;
+            --text-secondary: #b9b9b2;
+            --text-muted: #7f7f79;
+
+            --success: #b9d6c0;
+            --success-dark: #2d5a37;
+            --danger: var(--red-light);
+            --warning: var(--orange-light);
+
+            /* Typography */
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+
+            /* Shadows */
+            --shadow-subtle: 0 2px 8px rgba(0, 0, 0, 0.45);
+            --shadow-drawer: -6px 0 28px rgba(0, 0, 0, 0.75);
+            --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.85);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body {
+            background-color: var(--black);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 1.5;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* Monospace technical utility */
+        .mono {
+            font-family: var(--font-mono);
+            letter-spacing: -0.02em;
+        }
+
+        /* Top Command Header */
+        #command-header {
+            height: 52px;
+            background: var(--black-soft);
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 18px;
+            z-index: 40;
+            flex-shrink: 0;
+        }
+
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+
+        .sidebar-toggle-btn {
+            background: transparent;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            border-radius: 4px;
+            padding: 6px 9px;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            transition: all 0.15s;
+        }
+
+        .sidebar-toggle-btn:hover {
+            color: var(--text-primary);
+            border-color: var(--border-strong);
+            background: rgba(255,255,255,0.04);
+        }
+
+        .brand-title {
+            font-weight: 700;
+            font-size: 0.95rem;
+            letter-spacing: 0.08em;
+            color: var(--off-white);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .brand-tag {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            border: 1px solid var(--border-subtle);
+            padding: 2px 6px;
+            border-radius: 3px;
+            text-transform: uppercase;
+        }
+
+        .header-center {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex: 1;
+            max-width: 580px;
+            margin: 0 24px;
+        }
+
+        .spotlight-trigger {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-muted);
+            padding: 7px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.82rem;
+            transition: all 0.15s;
+        }
+
+        .spotlight-trigger:hover {
+            border-color: var(--border-strong);
+            color: var(--text-secondary);
+        }
+
+        .spotlight-shortcut {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            background: rgba(255,255,255,0.06);
+            padding: 2px 6px;
+            border-radius: 3px;
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+        }
+
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .telemetry-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            background: var(--graphite);
+            padding: 4px 10px;
+            border-radius: 12px;
+            border: 1px solid var(--border-subtle);
+        }
+
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: var(--success);
+            box-shadow: 0 0 8px rgba(185, 214, 192, 0.5);
+        }
+
+        .btn-action {
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            padding: 6px 12px;
+            border-radius: 5px;
+            font-size: 0.8rem;
+            font-weight: 500;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            transition: all 0.15s;
+        }
+
+        .btn-action:hover {
+            background: var(--charcoal);
+            border-color: var(--border-strong);
+        }
+
+        .btn-action-primary {
+            background: var(--silver-100);
+            color: var(--black);
+            font-weight: 600;
+            border: 1px solid var(--silver-200);
+        }
+
+        .btn-action-primary:hover {
+            background: #ffffff;
+            box-shadow: 0 0 12px rgba(244, 244, 242, 0.2);
+        }
+
+        /* Workspace Shell */
+        #workspace-shell {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+            position: relative;
+        }
+
+        /* Grouped Sidebar Navigation */
+        #sidebar {
+            width: 240px;
+            background: var(--black-soft);
+            border-right: 1px solid var(--border-subtle);
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+            transition: width 0.2s cubic-bezier(0.4, 0, 0.2, 1);
+            overflow: hidden;
+            z-index: 30;
+        }
+
+        #sidebar.collapsed {
+            width: 58px;
+        }
+
+        #sidebar.collapsed .nav-group-title,
+        #sidebar.collapsed .nav-label,
+        #sidebar.collapsed .nav-badge {
+            display: none;
+        }
+
+        #sidebar.collapsed .nav-item-btn {
+            justify-content: center;
+            padding: 10px 0;
+        }
+
+        .sidebar-scroll {
+            padding: 14px 10px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+            overflow-y: auto;
+            flex: 1;
+        }
+
+        .nav-group {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .nav-group-title {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.08em;
+            padding: 4px 10px;
+            margin-bottom: 2px;
+        }
+
+        .nav-item-btn {
+            width: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 7px 11px;
+            background: transparent;
+            border: 1px solid transparent;
+            color: var(--text-secondary);
+            border-radius: 5px;
+            font-size: 0.84rem;
+            cursor: pointer;
+            text-align: left;
+            transition: all 0.12s;
+        }
+
+        .nav-item-btn:hover {
+            color: var(--text-primary);
+            background: rgba(255, 255, 255, 0.03);
+            border-color: rgba(255, 255, 255, 0.05);
+        }
+
+        .nav-item-btn.active {
+            background: var(--graphite);
+            color: var(--off-white);
+            border-color: var(--border-strong);
+            font-weight: 600;
+        }
+
+        .nav-icon-label {
+            display: flex;
+            align-items: center;
+            gap: 9px;
+        }
+
+        .nav-badge {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            padding: 2px 6px;
+            border-radius: 10px;
+            background: var(--graphite);
+            color: var(--text-secondary);
+            border: 1px solid var(--border-subtle);
+        }
+
+        .nav-badge-warn {
+            background: rgba(245, 193, 138, 0.12);
+            color: var(--orange-light);
+            border-color: rgba(245, 193, 138, 0.25);
+        }
+
+        /* Main Viewport Container */
+        #main-viewport {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+            background: var(--black);
+            position: relative;
+        }
+
+        /* Telemetry KPI Ribbon */
+        #kpi-ribbon {
+            display: grid;
+            grid-template-columns: repeat(6, 1fr);
+            gap: 8px;
+            padding: 12px 20px 6px 20px;
+            flex-shrink: 0;
+            background: var(--black);
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .kpi-card {
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            padding: 10px 14px;
+            cursor: pointer;
+            transition: all 0.15s;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+        }
+
+        .kpi-card:hover {
+            border-color: var(--border-strong);
+            background: var(--charcoal);
+        }
+
+        .kpi-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .kpi-label {
+            font-family: var(--font-mono);
+            font-size: 0.68rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+        }
+
+        .kpi-value {
+            font-family: var(--font-mono);
+            font-size: 1.35rem;
+            font-weight: 600;
+            color: var(--off-white);
+            margin-top: 2px;
+        }
+
+        .kpi-sub {
+            font-size: 0.72rem;
+            color: var(--text-secondary);
+            margin-top: 3px;
+        }
+
+        /* Tab Views */
+        .view-panel {
+            display: none;
+            flex: 1;
+            overflow-y: auto;
+            padding: 18px 24px;
+        }
+
+        .view-panel.active {
+            display: block;
+        }
+
+        .view-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            margin-bottom: 16px;
+            padding-bottom: 12px;
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .view-title {
+            font-size: 1.15rem;
+            font-weight: 600;
+            color: var(--off-white);
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+
+        .view-desc {
+            font-size: 0.8rem;
+            color: var(--text-secondary);
+            margin-top: 4px;
+        }
+
+        /* Controls & Form Inputs */
+        .controls-row {
+            display: flex;
+            gap: 10px;
+            align-items: center;
+        }
+
+        input[type="text"], input[type="url"], select, textarea {
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 0.84rem;
+            padding: 7px 12px;
+            border-radius: 5px;
+            outline: none;
+            transition: border-color 0.15s;
+        }
+
+        input[type="text"]:focus, input[type="url"]:focus, select:focus, textarea:focus {
+            border-color: var(--silver-300);
+        }
+
+        input[type="text"]::placeholder, textarea::placeholder {
+            color: var(--text-muted);
+        }
+
+        /* Filter Chips */
+        .filter-bar {
+            display: flex;
+            gap: 6px;
+            flex-wrap: wrap;
+            margin-bottom: 14px;
+            align-items: center;
+        }
+
+        .chip {
+            padding: 4px 10px;
+            border-radius: 4px;
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            font-size: 0.74rem;
+            font-family: var(--font-mono);
+            cursor: pointer;
+            transition: all 0.12s;
+        }
+
+        .chip:hover {
+            color: var(--text-primary);
+            border-color: var(--border-strong);
+        }
+
+        .chip.active {
+            background: var(--silver-200);
+            color: var(--black);
+            border-color: var(--silver-100);
+            font-weight: 600;
+        }
+
+        /* Data Tables */
+        .table-container {
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            background: var(--graphite);
+            overflow-x: auto;
+        }
+
+        table.intel-table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.82rem;
+            text-align: left;
+        }
+
+        table.intel-table th {
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-muted);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            padding: 9px 14px;
+            border-bottom: 1px solid var(--border-subtle);
+            background: var(--black-soft);
+        }
+
+        table.intel-table td {
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border-subtle);
+            color: var(--text-secondary);
+            vertical-align: middle;
+        }
+
+        table.intel-table tr:last-child td {
+            border-bottom: none;
+        }
+
+        table.intel-table tr:hover td {
+            background: rgba(255, 255, 255, 0.02);
+            color: var(--text-primary);
+        }
+
+        /* Tactical Cards Grid */
+        .card-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
+            gap: 12px;
+        }
+
+        .intel-card {
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            padding: 14px 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            transition: all 0.15s;
+        }
+
+        .intel-card:hover {
+            border-color: var(--border-strong);
+            box-shadow: var(--shadow-subtle);
+        }
+
+        .card-top {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            gap: 10px;
+        }
+
+        .card-title {
+            font-size: 0.95rem;
+            font-weight: 600;
+            color: var(--off-white);
+        }
+
+        .card-subtitle {
+            font-family: var(--font-mono);
+            font-size: 0.72rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+            word-break: break-all;
+        }
+
+        .card-body-text {
+            font-size: 0.82rem;
+            color: var(--text-secondary);
+            line-height: 1.45;
+        }
+
+        .card-actions {
+            display: flex;
+            gap: 8px;
+            margin-top: auto;
+            padding-top: 8px;
+            border-top: 1px solid var(--border-subtle);
+        }
+
+        /* Tier & Status Badges */
+        .badge-pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 5px;
+            padding: 2px 7px;
+            border-radius: 3px;
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            font-weight: 500;
+            text-transform: uppercase;
+            border: 1px solid transparent;
+        }
+
+        .badge-tier-a {
+            background: rgba(185, 214, 192, 0.15);
+            color: var(--success);
+            border-color: rgba(185, 214, 192, 0.3);
+        }
+
+        .badge-tier-b {
+            background: rgba(222, 222, 217, 0.12);
+            color: var(--silver-200);
+            border-color: rgba(222, 222, 217, 0.25);
+        }
+
+        .badge-tier-c {
+            background: rgba(245, 193, 138, 0.15);
+            color: var(--orange-light);
+            border-color: rgba(245, 193, 138, 0.3);
+        }
+
+        .badge-danger {
+            background: rgba(243, 170, 164, 0.15);
+            color: var(--red-light);
+            border-color: rgba(243, 170, 164, 0.3);
+        }
+
+        .badge-loopback {
+            background: rgba(185, 214, 192, 0.2);
+            color: var(--success);
+            border-color: var(--success);
+        }
+
+        /* 3-Zone OSINT Workbench */
+        .workbench-layout {
+            display: grid;
+            grid-template-columns: 320px 280px 1fr;
+            gap: 16px;
+            height: calc(100vh - 190px);
+        }
+
+        .wb-zone {
+            background: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            display: flex;
+            flex-direction: column;
+            overflow: hidden;
+        }
+
+        .wb-zone-header {
+            padding: 12px 16px;
+            background: var(--black-soft);
+            border-bottom: 1px solid var(--border-subtle);
+            font-family: var(--font-mono);
+            font-size: 0.75rem;
+            color: var(--text-secondary);
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .wb-zone-body {
+            padding: 16px;
+            overflow-y: auto;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 14px;
+        }
+
+        /* Stepper Waterfall in Center Zone */
+        .connector-step {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 8px 10px;
+            background: var(--black-soft);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            font-family: var(--font-mono);
+            font-size: 0.74rem;
+        }
+
+        .connector-step.running {
+            border-color: var(--orange-light);
+            background: rgba(245, 193, 138, 0.06);
+        }
+
+        .connector-step.success {
+            border-color: rgba(185, 214, 192, 0.4);
+        }
+
+        /* Slide-over Right Drawer (Sheet) for 360 Dossier */
+        #dossierDrawer {
+            position: fixed;
+            top: 0;
+            right: -660px;
+            width: 640px;
+            max-width: 92vw;
+            height: 100vh;
+            background: var(--black-soft);
+            border-left: 1px solid var(--border-strong);
+            box-shadow: var(--shadow-drawer);
+            z-index: 90;
+            display: flex;
+            flex-direction: column;
+            transition: right 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        #dossierDrawer.open {
+            right: 0;
+        }
+
+        .drawer-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            background: var(--graphite);
+        }
+
+        .drawer-body {
+            padding: 20px;
+            overflow-y: auto;
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .drawer-backdrop {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            background: rgba(0, 0, 0, 0.65);
+            backdrop-filter: blur(2px);
+            z-index: 85;
+        }
+
+        .drawer-backdrop.active {
+            display: block;
+        }
+
+        /* Knowledge Graph Full-Bleed Studio */
+        #graph-wrapper {
+            position: relative;
+            width: 100%;
+            height: calc(100vh - 190px);
+            background: #050505;
+            border: 1px solid var(--border-subtle);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        #cy-canvas {
+            width: 100%;
+            height: 100%;
+        }
+
+        .graph-hud {
+            position: absolute;
+            top: 14px;
+            left: 14px;
+            background: rgba(24, 24, 24, 0.85);
+            backdrop-filter: blur(8px);
+            border: 1px solid var(--border-strong);
+            border-radius: 6px;
+            padding: 8px 12px;
+            display: flex;
+            gap: 8px;
+            align-items: center;
+            z-index: 10;
+        }
+
+        .graph-node-inspector {
+            position: absolute;
+            bottom: 14px;
+            right: 14px;
+            width: 320px;
+            background: rgba(17, 17, 17, 0.95);
+            backdrop-filter: blur(10px);
+            border: 1px solid var(--border-strong);
+            border-radius: 6px;
+            padding: 14px;
+            z-index: 10;
+            display: none;
+            flex-direction: column;
+            gap: 10px;
+            box-shadow: var(--shadow-subtle);
+        }
+
+        /* Command Palette Modal (Ctrl+K) */
+        #commandPalette {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0, 0, 0, 0.7);
+            backdrop-filter: blur(4px);
+            z-index: 120;
+            align-items: flex-start;
+            justify-content: center;
+            padding-top: 12vh;
+        }
+
+        #commandPalette.active {
+            display: flex;
+        }
+
+        .palette-dialog {
+            width: 600px;
+            max-width: 90vw;
+            background: var(--black-soft);
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            box-shadow: var(--shadow-modal);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .palette-input-wrap {
+            display: flex;
+            align-items: center;
+            padding: 14px 18px;
+            border-bottom: 1px solid var(--border-subtle);
+            background: var(--graphite);
+        }
+
+        .palette-input {
+            width: 100%;
+            background: transparent;
+            border: none;
+            outline: none;
+            font-size: 1rem;
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+        }
+
+        .palette-results {
+            max-height: 380px;
+            overflow-y: auto;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+        }
+
+        .palette-item {
+            padding: 9px 12px;
+            border-radius: 5px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            cursor: pointer;
+            font-size: 0.84rem;
+            color: var(--text-secondary);
+        }
+
+        .palette-item:hover, .palette-item.selected {
+            background: var(--graphite);
+            color: var(--text-primary);
+        }
+
+        /* Ingest Modal */
+        .modal-dialog {
+            display: none;
+            position: fixed;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background: rgba(0,0,0,0.7);
+            backdrop-filter: blur(3px);
+            z-index: 110;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .modal-dialog.active {
+            display: flex;
+        }
+
+        .dialog-box {
+            width: 520px;
+            max-width: 90vw;
+            background: var(--black-soft);
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            padding: 22px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            box-shadow: var(--shadow-modal);
+        }
+
+        /* Toast notifications */
+        #toast-shelf {
+            position: fixed;
+            bottom: 20px;
+            right: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            z-index: 200;
+        }
+
+        .toast-item {
+            background: var(--graphite);
+            border: 1px solid var(--border-strong);
+            color: var(--text-primary);
+            padding: 10px 16px;
+            border-radius: 5px;
+            font-size: 0.82rem;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: var(--shadow-subtle);
+            animation: slideUp 0.18s ease-out;
+        }
+
+        @keyframes slideUp {
+            from { transform: translateY(12px); opacity: 0; }
+            to { transform: translateY(0); opacity: 1; }
+        }
+
+        /* Responsive */
+        @media (max-width: 1200px) {
+            .workbench-layout {
+                grid-template-columns: 1fr;
+                height: auto;
+            }
+            #kpi-ribbon {
+                grid-template-columns: repeat(3, 1fr);
+            }
+        }
+    </style>
+</head>
+<body>
+
+    <!-- 1. Top Command / Status Header -->
+    <header id="command-header">
+        <div class="header-left">
+            <button class="sidebar-toggle-btn" onclick="toggleSidebar()" title="Toggle Navigation">
+                ☰
+            </button>
+            <div class="brand-title">
+                TRINETRA <span class="brand-tag">OSINT v1.0</span>
+            </div>
+            <nav style="display: flex; gap: 6px; margin-left: 12px;">
+                <a href="http://127.0.0.1:8500" target="_blank" style="font-size: 11px; font-family: var(--font-mono); padding: 4px 9px; border-radius: 4px; text-decoration: none; color: var(--silver-300); border: 1px solid var(--border-subtle); background: var(--graphite);">MASTER (:8500)</a>
+                <a href="http://127.0.0.1:8000" style="font-size: 11px; font-family: var(--font-mono); padding: 4px 9px; border-radius: 4px; text-decoration: none; color: var(--silver-100); border: 1px solid var(--border-strong); background: var(--charcoal); font-weight: 600;">NEWS AGGREGATOR</a>
+                <a href="http://127.0.0.1:8080" target="_blank" style="font-size: 11px; font-family: var(--font-mono); padding: 4px 9px; border-radius: 4px; text-decoration: none; color: var(--silver-300); border: 1px solid var(--border-subtle); background: var(--graphite);">SCRAPEFLEET (:8080)</a>
+            </nav>
+        </div>
+
+        <div class="header-center">
+            <div class="spotlight-trigger" onclick="openCommandPalette()">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span>🔍</span>
+                    <span>Search entities, handles, clusters, or commands...</span>
+                </div>
+                <span class="spotlight-shortcut">Ctrl+K</span>
+            </div>
+        </div>
+
+        <div class="header-right">
+            <div class="telemetry-pill">
+                <span class="status-dot"></span>
+                <span>ENGINE: WAL ONLINE</span>
+            </div>
+            <button class="btn-action" onclick="openFeedIngestDialog()">
+                + Ingest Feed
+            </button>
+            <button class="btn-action" onclick="loadAllData()" title="Reload All Telemetry">
+                ↻
+            </button>
+        </div>
+    </header>
+
+    <!-- 2. Workspace Shell (Sidebar + Viewports) -->
+    <div id="workspace-shell">
+        
+        <!-- Left Grouped Navigation -->
+        <nav id="sidebar">
+            <div class="sidebar-scroll">
+                
+                <!-- Intelligence Group -->
+                <div class="nav-group">
+                    <div class="nav-group-title">Intelligence</div>
+                    <button class="nav-item-btn active" onclick="navigateTo('overview')">
+                        <span class="nav-icon-label"><span>📊</span><span class="nav-label">Overview</span></span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('entities')">
+                        <span class="nav-icon-label"><span>👤</span><span class="nav-label">Entities</span></span>
+                        <span class="nav-badge" id="badge-entities">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('handles')">
+                        <span class="nav-icon-label"><span>📱</span><span class="nav-label">Social Handles</span></span>
+                        <span class="nav-badge" id="badge-handles">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('clusters')">
+                        <span class="nav-icon-label"><span>📰</span><span class="nav-label">Story Clusters</span></span>
+                        <span class="nav-badge" id="badge-clusters">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('articles')">
+                        <span class="nav-icon-label"><span>📄</span><span class="nav-label">Articles</span></span>
+                        <span class="nav-badge" id="badge-articles">0</span>
+                    </button>
+                </div>
+
+                <!-- Investigation Group -->
+                <div class="nav-group">
+                    <div class="nav-group-title">Investigation</div>
+                    <button class="nav-item-btn" onclick="navigateTo('workbench')">
+                        <span class="nav-icon-label"><span>⚡</span><span class="nav-label">OSINT Workbench</span></span>
+                        <span class="nav-badge nav-badge-warn">PRO</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('graph')">
+                        <span class="nav-icon-label"><span>🕸</span><span class="nav-label">Knowledge Graph</span></span>
+                        <span class="nav-badge" id="badge-graph">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('edges')">
+                        <span class="nav-icon-label"><span>⏳</span><span class="nav-label">Bi-Temporal Edges</span></span>
+                        <span class="nav-badge" id="badge-edges">0</span>
+                    </button>
+                </div>
+
+                <!-- Governance Group -->
+                <div class="nav-group">
+                    <div class="nav-group-title">Governance</div>
+                    <button class="nav-item-btn" onclick="navigateTo('hitl')">
+                        <span class="nav-icon-label"><span>🛡</span><span class="nav-label">HITL Review</span></span>
+                        <span class="nav-badge nav-badge-warn" id="badge-hitl">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('audit')">
+                        <span class="nav-icon-label"><span>📋</span><span class="nav-label">Audit Trail</span></span>
+                        <span class="nav-badge" id="badge-audit">0</span>
+                    </button>
+                    <button class="nav-item-btn" onclick="navigateTo('stats')">
+                        <span class="nav-icon-label"><span>⚙️</span><span class="nav-label">System &amp; Export</span></span>
+                    </button>
+                </div>
+
+            </div>
+        </nav>
+
+        <!-- Main Viewport Content -->
+        <main id="main-viewport">
+            
+            <!-- Interactive KPI Telemetry Ribbon -->
+            <section id="kpi-ribbon">
+                <div class="kpi-card" onclick="navigateTo('entities')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Entities</span>
+                        <span>👤</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-entities">0</div>
+                    <div class="kpi-sub">Disambiguated profiles</div>
+                </div>
+                <div class="kpi-card" onclick="navigateTo('handles')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Handles</span>
+                        <span>📱</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-handles">0</div>
+                    <div class="kpi-sub" id="kpi-handles-sub">Verified footprints</div>
+                </div>
+                <div class="kpi-card" onclick="navigateTo('clusters')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Clusters</span>
+                        <span>📰</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-clusters">0</div>
+                    <div class="kpi-sub">MinHash deduplicated</div>
+                </div>
+                <div class="kpi-card" onclick="navigateTo('graph')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Graph Edges</span>
+                        <span>🕸</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-edges">0</div>
+                    <div class="kpi-sub">Bi-temporal relations</div>
+                </div>
+                <div class="kpi-card" onclick="navigateTo('hitl')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Pending Review</span>
+                        <span style="color: var(--orange-light);">⚠️</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-hitl" style="color: var(--orange-light);">0</div>
+                    <div class="kpi-sub">Ambiguity triage required</div>
+                </div>
+                <div class="kpi-card" onclick="navigateTo('audit')">
+                    <div class="kpi-top">
+                        <span class="kpi-label">Audit Logs</span>
+                        <span>📋</span>
+                    </div>
+                    <div class="kpi-value" id="kpi-audit">0</div>
+                    <div class="kpi-sub">Immutable records</div>
+                </div>
+            </section>
+
+            <!-- 1. OVERVIEW VIEW -->
+            <div id="view-overview" class="view-panel active">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Intelligence Overview</h1>
+                        <p class="view-desc">High-level operational metrics, active knowledge graph clusters, and quick triage status.</p>
+                    </div>
+                    <div class="controls-row">
+                        <button class="btn-action-primary" onclick="navigateTo('workbench')">⚡ Open Live Workbench</button>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 2fr 1fr; gap: 16px;">
+                    <!-- Left: Recent Clusters & Ingestions -->
+                    <div style="display: flex; flex-direction: column; gap: 14px;">
+                        <div class="intel-card">
+                            <div class="card-top">
+                                <div class="card-title">Quick Topic Investigation</div>
+                            </div>
+                            <div style="display: flex; gap: 8px; margin-top: 4px;">
+                                <input type="text" id="quickTopicInput" placeholder="Enter query topic (e.g. AI Policy, Semiconductor Mission, Cyber Cell)..." style="flex: 1;">
+                                <button class="btn-action-primary" onclick="runDiscovery()">⚡ Discover &amp; Extract</button>
+                            </div>
+                        </div>
+
+                        <div class="intel-card">
+                            <div class="card-top">
+                                <div class="card-title">Latest Master News Clusters</div>
+                                <span class="card-subtitle" onclick="navigateTo('clusters')" style="cursor: pointer; color: var(--silver-300);">View All &rarr;</span>
+                            </div>
+                            <div id="overview-clusters-list" style="display: flex; flex-direction: column; gap: 8px;"></div>
+                        </div>
+                    </div>
+
+                    <!-- Right: HITL Alert Banner & Recent Handles -->
+                    <div style="display: flex; flex-direction: column; gap: 14px;">
+                        <div id="overview-hitl-banner" class="intel-card" style="border-left: 3px solid var(--orange-light);">
+                            <div class="card-top">
+                                <div class="card-title" style="color: var(--orange-light);">Human-in-the-Loop Triage</div>
+                                <span class="badge-pill badge-tier-c" id="overview-hitl-count">0 PENDING</span>
+                            </div>
+                            <p class="card-body-text" style="font-size: 0.78rem;">
+                                Candidate handles with confidence between 50% and 85% requiring analyst confirmation.
+                            </p>
+                            <button class="btn-action" onclick="navigateTo('hitl')" style="margin-top: 8px; justify-content: center;">
+                                Review Triage Queue
+                            </button>
+                        </div>
+
+                        <div class="intel-card">
+                            <div class="card-top">
+                                <div class="card-title">Recent Verified Handles</div>
+                                <span class="card-subtitle" onclick="navigateTo('handles')" style="cursor: pointer; color: var(--silver-300);">View All &rarr;</span>
+                            </div>
+                            <div id="overview-handles-list" style="display: flex; flex-direction: column; gap: 6px;"></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 2. ENTITIES VIEW -->
+            <div id="view-entities" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Canonical Entities</h1>
+                        <p class="view-desc">Disambiguated persons, organizations, and political entities with Indic transliterations and 360° dossiers.</p>
+                    </div>
+                    <div class="controls-row">
+                        <input type="text" id="entitySearchInput" placeholder="Filter by name or slug..." oninput="filterEntities()" style="width: 220px;">
+                        <select id="entityTypeFilter" onchange="filterEntities()">
+                            <option value="ALL">All Types</option>
+                            <option value="PERSON">Persons</option>
+                            <option value="ORG">Organizations</option>
+                            <option value="POLITICAL_PARTY">Political Parties</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table class="intel-table" id="entitiesTable">
+                        <thead>
+                            <tr>
+                                <th>Entity / Canonical Name</th>
+                                <th>Type</th>
+                                <th>Wikidata QID</th>
+                                <th>Confidence</th>
+                                <th>Transliterations &amp; Affiliations</th>
+                                <th style="text-align: right;">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody id="entitiesTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 3. SOCIAL HANDLES VIEW -->
+            <div id="view-handles" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">OSINT Social Footprints</h1>
+                        <p class="view-desc">Tiered evidence scoring (Tier A: Official/Affidavit, Tier B: Web Footer, Tier C: Search Engine Dorks) with loopback verification.</p>
+                    </div>
+                    <div class="controls-row">
+                        <input type="text" id="handleSearchInput" placeholder="Filter handles..." oninput="filterHandles()" style="width: 200px;">
+                    </div>
+                </div>
+                <div class="filter-bar" id="platformFilterChips">
+                    <span class="chip active" onclick="filterHandlesPlatform('ALL', this)">All Platforms</span>
+                    <span class="chip" onclick="filterHandlesPlatform('x', this)">X / Twitter</span>
+                    <span class="chip" onclick="filterHandlesPlatform('telegram', this)">Telegram</span>
+                    <span class="chip" onclick="filterHandlesPlatform('instagram', this)">Instagram</span>
+                    <span class="chip" onclick="filterHandlesPlatform('facebook', this)">Facebook</span>
+                    <span class="chip" onclick="filterHandlesPlatform('youtube', this)">YouTube</span>
+                    <span class="chip" onclick="filterHandlesPlatform('reddit', this)">Reddit</span>
+                    <span class="chip" onclick="filterHandlesPlatform('whatsapp', this)">WhatsApp</span>
+                </div>
+                <div class="table-container">
+                    <table class="intel-table">
+                        <thead>
+                            <tr>
+                                <th>Platform</th>
+                                <th>Handle / Account</th>
+                                <th>Entity Slug</th>
+                                <th>Tier</th>
+                                <th>Score</th>
+                                <th>Status</th>
+                                <th>Provenance &amp; Loopback</th>
+                            </tr>
+                        </thead>
+                        <tbody id="handlesTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 4. OSINT WORKBENCH (FLAGSHIP 3-ZONE CONSOLE) -->
+            <div id="view-workbench" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Live OSINT Investigation Workbench</h1>
+                        <p class="view-desc">Execute synchronous multi-source footprints across ECI Form-26, PIB Directories, Wikidata, Telegram Channels, and Search Dorks.</p>
+                    </div>
+                </div>
+
+                <div class="workbench-layout">
+                    <!-- Zone 1: Parameters & Presets -->
+                    <div class="wb-zone">
+                        <div class="wb-zone-header">
+                            <span>1. Investigation Input</span>
+                            <span class="mono" style="color: var(--text-muted);">PARAMS</span>
+                        </div>
+                        <div class="wb-zone-body">
+                            <div>
+                                <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Quick Presets</label>
+                                <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-top: 4px;">
+                                    <span class="chip" onclick="loadPreset('Narendra Modi', 'PERSON', 'https://narendramodi.in')">N. Modi</span>
+                                    <span class="chip" onclick="loadPreset('Arvind Kejriwal', 'PERSON', 'https://aamaadmiparty.org')">A. Kejriwal</span>
+                                    <span class="chip" onclick="loadPreset('Tata Group', 'ORG', 'https://tata.com')">Tata Group</span>
+                                </div>
+                            </div>
+
+                            <div>
+                                <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Entity Canonical Name *</label>
+                                <input type="text" id="wb-input-name" placeholder="e.g. Narendra Modi" style="width: 100%; margin-top: 4px;">
+                            </div>
+
+                            <div>
+                                <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Entity Type</label>
+                                <select id="wb-input-type" style="width: 100%; margin-top: 4px;">
+                                    <option value="PERSON">PERSON</option>
+                                    <option value="ORG">ORGANIZATION</option>
+                                    <option value="POLITICAL_PARTY">POLITICAL PARTY</option>
+                                </select>
+                            </div>
+
+                            <div>
+                                <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Official Website (Optional)</label>
+                                <input type="text" id="wb-input-site" placeholder="https://example.com" style="width: 100%; margin-top: 4px;">
+                            </div>
+
+                            <button class="btn-action-primary" id="wb-submit-btn" onclick="executeWorkbenchResolution()" style="padding: 10px; justify-content: center; margin-top: 6px;">
+                                🚀 Execute 12-Connector Resolution
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- Zone 2: Waterfall Connector Pipeline -->
+                    <div class="wb-zone">
+                        <div class="wb-zone-header">
+                            <span>2. Connector Pipeline</span>
+                            <span class="mono" id="wb-pipeline-status" style="color: var(--text-muted);">STANDBY</span>
+                        </div>
+                        <div class="wb-zone-body" id="wb-stepper-container">
+                            <div class="connector-step" id="step-wikidata">
+                                <span>Wikidata Claims</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-eci">
+                                <span>ECI Form-26 Affidavit</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-pib">
+                                <span>PIB Govt Directory</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-footer">
+                                <span>Website Footer Crawler</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-telegram">
+                                <span>Telegram Channel About</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-whatsapp">
+                                <span>WhatsApp Phone Hash</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-socialsearcher">
+                                <span>Social Searcher Engine</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-dorks">
+                                <span>Search Engine Dorks</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                            <div class="connector-step" id="step-loopback">
+                                <span>Bidirectional Loopback</span>
+                                <span class="mono text-muted">IDLE</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Zone 3: Live Results Deck -->
+                    <div class="wb-zone">
+                        <div class="wb-zone-header">
+                            <span>3. Resolved Evidence Deck</span>
+                            <span class="mono" id="wb-results-counter">0 FOUND</span>
+                        </div>
+                        <div class="wb-zone-body" id="wb-results-deck">
+                            <div style="color: var(--text-muted); text-align: center; margin: auto; padding: 20px;">
+                                <div style="font-size: 1.8rem; margin-bottom: 6px;">📡</div>
+                                <div>Awaiting query execution.</div>
+                                <div style="font-size: 0.76rem; color: var(--silver-500); margin-top: 4px;">Discovered handles with tiered confidence will appear here.</div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 5. STORY CLUSTERS VIEW -->
+            <div id="view-clusters" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Master News Clusters</h1>
+                        <p class="view-desc">128-permutation MinHash LSH wire folding. Wire reprints (AP, Reuters, PTI) collapsed into canonical events.</p>
+                    </div>
+                </div>
+                <div class="card-grid" id="clustersGrid"></div>
+            </div>
+
+            <!-- 6. ARTICLES VIEW -->
+            <div id="view-articles" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Ingested Articles</h1>
+                        <p class="view-desc">Scraped news feed corpus, publication timestamps, domain provenance, and extracted clean text.</p>
+                    </div>
+                    <div class="controls-row">
+                        <input type="text" id="articleSearchInput" placeholder="Search headline..." oninput="filterArticles()" style="width: 200px;">
+                    </div>
+                </div>
+                <div class="card-grid" id="articlesGrid"></div>
+            </div>
+
+            <!-- 7. KNOWLEDGE GRAPH STUDIO -->
+            <div id="view-graph" class="view-panel" style="padding-bottom: 0;">
+                <div class="view-header" style="margin-bottom: 8px;">
+                    <div>
+                        <h1 class="view-title">Bi-Temporal Knowledge Graph Studio</h1>
+                        <p class="view-desc">Direct node-link topology with real-world validity anchors and system assertion dates.</p>
+                    </div>
+                </div>
+                
+                <div id="graph-wrapper">
+                    <div class="graph-hud">
+                        <select id="cyLayoutSelect" onchange="applyCyLayout(this.value)" style="font-size: 0.76rem; padding: 4px 8px;">
+                            <option value="cose">Layout: CoSE (Physics Force)</option>
+                            <option value="concentric">Layout: Concentric</option>
+                            <option value="circle">Layout: Circle</option>
+                            <option value="breadthfirst">Layout: Breadthfirst</option>
+                        </select>
+                        <button class="btn-action" onclick="cyFitView()" style="font-size: 0.74rem; padding: 4px 8px;">Fit View</button>
+                        <button class="btn-action" onclick="exportCypherQueries()" style="font-size: 0.74rem; padding: 4px 8px;">📋 Copy Cypher</button>
+                        <button class="btn-action" onclick="exportD3Json()" style="font-size: 0.74rem; padding: 4px 8px;">📥 D3 JSON</button>
+                    </div>
+
+                    <div id="cy-canvas"></div>
+
+                    <!-- Floating Node Inspector HUD -->
+                    <div class="graph-node-inspector" id="nodeInspector">
+                        <div style="display: flex; justify-content: space-between; align-items: flex-start;">
+                            <div style="font-weight: 600; color: var(--off-white);" id="insp-name">Node</div>
+                            <span class="badge-pill" id="insp-type">ENTITY</span>
+                        </div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); word-break: break-all;" id="insp-id">id</div>
+                        <div style="font-size: 0.78rem; color: var(--text-secondary);" id="insp-meta"></div>
+                        <div style="display: flex; gap: 6px; margin-top: 6px;">
+                            <button class="btn-action" id="insp-dossier-btn" style="flex: 1; justify-content: center; font-size: 0.76rem;">360° Dossier</button>
+                            <button class="btn-action" id="insp-profile-btn" style="flex: 1; justify-content: center; font-size: 0.76rem;">Profile OSINT</button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 8. BI-TEMPORAL EDGES VIEW -->
+            <div id="view-edges" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Bi-Temporal Relationship Edges</h1>
+                        <p class="view-desc">Tracks both real-world valid time period (`valid_from` to `valid_to`) and system assertion timestamp (`asserted_at`).</p>
+                    </div>
+                </div>
+                <div class="table-container">
+                    <table class="intel-table">
+                        <thead>
+                            <tr>
+                                <th>Relation Type</th>
+                                <th>Source Node</th>
+                                <th>Target Node</th>
+                                <th>Confidence</th>
+                                <th>Real-World Valid Window</th>
+                                <th>System Asserted Date</th>
+                            </tr>
+                        </thead>
+                        <tbody id="edgesTableBody"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <!-- 9. HITL REVIEW QUEUE VIEW -->
+            <div id="view-hitl" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Human-in-the-Loop Triage Deck</h1>
+                        <p class="view-desc">Review ambiguous entity handles (50% &ndash; 85% confidence). Rejection writes immutable negative constraints (`sameAs = false`).</p>
+                    </div>
+                </div>
+                <div id="hitlQueueContainer" class="card-grid"></div>
+            </div>
+
+            <!-- 10. AUDIT TRAIL VIEW -->
+            <div id="view-audit" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">Tamper-Evident Audit Trail</h1>
+                        <p class="view-desc">Cryptographically verifiable sequence of automated linking decisions, manual HITL overrides, and negative constraints.</p>
+                    </div>
+                    <div class="controls-row">
+                        <input type="text" id="auditSearchInput" placeholder="Filter by action or actor..." oninput="filterAudit()" style="width: 220px;">
+                    </div>
+                </div>
+                <div id="auditTimelineContainer" style="display: flex; flex-direction: column; gap: 8px;"></div>
+            </div>
+
+            <!-- 11. STATS & EXPORTERS VIEW -->
+            <div id="view-stats" class="view-panel">
+                <div class="view-header">
+                    <div>
+                        <h1 class="view-title">System Health &amp; Exporters</h1>
+                        <p class="view-desc">Database schema metrics, WAL replication status, and external graph database connectors.</p>
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+                    <div class="intel-card">
+                        <div class="card-title">Neo4j Cypher Script Export</div>
+                        <p class="card-body-text">Generate sanitized, ready-to-run Cypher statements for import into Neo4j or AuraDB.</p>
+                        <button class="btn-action-primary" onclick="exportCypherQueries()" style="margin-top: 8px; align-self: flex-start;">
+                            📋 Copy Cypher Queries
+                        </button>
+                    </div>
+                    <div class="intel-card">
+                        <div class="card-title">D3.js Force-Directed JSON</div>
+                        <p class="card-body-text">Download graph topology in standard node-link format for Gephi, NetworkX, or custom D3 visualizations.</p>
+                        <button class="btn-action-primary" onclick="exportD3Json()" style="margin-top: 8px; align-self: flex-start;">
+                            📥 Download D3 JSON
+                        </button>
+                    </div>
+                    <div class="intel-card" style="border-left: 3px solid var(--red-light); grid-column: 1 / -1;">
+                        <div class="card-title" style="color: var(--red-light);">Database Maintenance: Reset Storage</div>
+                        <p class="card-body-text">Permanently purge all news articles, story clusters, canonical entities, resolved handles, bi-temporal edges, HITL review items, and audit logs while preserving database schema.</p>
+                        <button class="btn-action" onclick="triggerClearDatabase()" style="margin-top: 8px; align-self: flex-start; color: var(--red-light); border-color: rgba(243, 170, 164, 0.4);">
+                            🗑️ Clear All Database Data
+                        </button>
+                    </div>
+                </div>
+            </div>
+
+        </main>
+    </div>
+
+    <!-- 3. SLIDE-OVER RIGHT DRAWER: 360° INTEL DOSSIER (Sheet) -->
+    <div class="drawer-backdrop" id="drawerBackdrop" onclick="closeDossierDrawer()"></div>
+    <div id="dossierDrawer">
+        <div class="drawer-header">
+            <div style="display: flex; align-items: center; gap: 10px;">
+                <span style="font-size: 1.2rem;">📂</span>
+                <div>
+                    <div style="font-weight: 600; color: var(--off-white); font-size: 1rem;" id="dossier-name">Entity Dossier</div>
+                    <div class="mono" style="font-size: 0.72rem; color: var(--text-muted);" id="dossier-slug">slug</div>
+                </div>
+            </div>
+            <button class="btn-action" onclick="closeDossierDrawer()" style="padding: 4px 8px;">✕</button>
+        </div>
+        <div class="drawer-body" id="dossierBody"></div>
+    </div>
+
+    <!-- 4. FEED INGEST DIALOG (Replaces window.prompt) -->
+    <div class="modal-dialog" id="feedIngestModal">
+        <div class="dialog-box">
+            <div style="display: flex; justify-content: space-between; align-items: center;">
+                <div style="font-weight: 600; font-size: 1rem; color: var(--off-white);">Ingest Direct RSS Feed</div>
+                <button class="btn-action" onclick="closeFeedIngestDialog()" style="padding: 2px 7px;">✕</button>
+            </div>
+            <p style="font-size: 0.8rem; color: var(--text-secondary);">
+                Submit a verified RSS/XML endpoint. The engine will scrape articles, fold wire reprints via MinHash, and commit extracted entities.
+            </p>
+            <div>
+                <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Feed URL *</label>
+                <input type="url" id="feedUrlInput" placeholder="https://example.com/rss/news.xml" style="width: 100%; margin-top: 4px;">
+            </div>
+            <div style="display: flex; gap: 12px;">
+                <div style="flex: 1;">
+                    <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Article Limit</label>
+                    <input type="number" id="feedLimitInput" value="20" min="5" max="100" style="width: 100%; margin-top: 4px; padding: 7px; background: var(--graphite); border: 1px solid var(--border-subtle); color: var(--text-primary);">
+                </div>
+                <div style="flex: 1;">
+                    <label style="font-size: 0.72rem; color: var(--text-muted); font-family: var(--font-mono); text-transform: uppercase;">Concurrency</label>
+                    <input type="number" id="feedConcurrencyInput" value="5" min="1" max="10" style="width: 100%; margin-top: 4px; padding: 7px; background: var(--graphite); border: 1px solid var(--border-subtle); color: var(--text-primary);">
+                </div>
+            </div>
+            <div style="display: flex; justify-content: flex-end; gap: 8px; margin-top: 6px;">
+                <button class="btn-action" onclick="closeFeedIngestDialog()">Cancel</button>
+                <button class="btn-action-primary" onclick="submitFeedIngestion()">Launch Ingestion</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 5. GLOBAL COMMAND PALETTE (Ctrl+K) -->
+    <div id="commandPalette" onclick="handlePaletteBackdropClick(event)">
+        <div class="palette-dialog">
+            <div class="palette-input-wrap">
+                <span style="color: var(--text-muted); margin-right: 10px;">🔍</span>
+                <input type="text" class="palette-input" id="paletteInput" placeholder="Type a command, entity name, or jump to view..." oninput="handlePaletteSearch()">
+                <span class="spotlight-shortcut" style="margin-left: 10px;">ESC</span>
+            </div>
+            <div class="palette-results" id="paletteResults"></div>
+        </div>
+    </div>
+
+    <!-- 6. TOAST SHELF -->
+    <div id="toast-shelf"></div>
+
+    <!-- CLIENT SCRIPT ENGINE -->
+    <script>
+        let cy = null;
+        let _cachedEntities = [];
+        let _cachedArticles = [];
+        let _cachedClusters = [];
+        let _cachedHandles = [];
+        let _cachedEdges = [];
+        let _cachedHitl = [];
+        let _cachedAudit = [];
+
+        // XSS Sanitizer
+        function escapeHtml(str) {
+            if (str === null || str === undefined) return '';
+            return String(str)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#039;');
+        }
+
+        // Toast Feedback
+        function showToast(msg, isSuccess = true) {
+            const shelf = document.getElementById('toast-shelf');
+            const item = document.createElement('div');
+            item.className = 'toast-item';
+            item.innerHTML = `<span>${isSuccess ? '✅' : '⚠️'}</span><span>${escapeHtml(msg)}</span>`;
+            shelf.appendChild(item);
+            setTimeout(() => { item.remove(); }, 3500);
+        }
+
+        // Navigation and URL Hash Routing
+        function navigateTo(viewId) {
+            document.querySelectorAll('.view-panel').forEach(p => p.classList.remove('active'));
+            document.querySelectorAll('.nav-item-btn').forEach(b => b.classList.remove('active'));
+
+            const targetView = document.getElementById(`view-${viewId}`);
+            if (targetView) targetView.classList.add('active');
+
+            const activeBtn = Array.from(document.querySelectorAll('.nav-item-btn')).find(b => {
+                const attr = b.getAttribute('onclick');
+                return attr && attr.includes(`'${viewId}'`);
+            });
+            if (activeBtn) activeBtn.classList.add('active');
+
+            window.location.hash = viewId;
+
+            if (viewId === 'graph') {
+                setTimeout(renderKnowledgeGraph, 100);
+            }
+        }
+
+        window.addEventListener('hashchange', () => {
+            const hash = window.location.hash.replace('#', '') || 'overview';
+            navigateTo(hash);
+        });
+
+        function toggleSidebar() {
+            const sidebar = document.getElementById('sidebar');
+            sidebar.classList.toggle('collapsed');
+        }
+
+        // Initial Data Fetch
+        async function loadAllData() {
+            try {
+                const [entities, articles, clusters, handles, edges, hitl, stats, audit] = await Promise.all([
+                    fetch('/api/entities').then(r => r.json()),
+                    fetch('/api/articles').then(r => r.json()),
+                    fetch('/api/clusters').then(r => r.json()),
+                    fetch('/api/handles').then(r => r.json()),
+                    fetch('/api/edges').then(r => r.json()),
+                    fetch('/api/hitl/pending').then(r => r.json()),
+                    fetch('/api/db/stats').then(r => r.json()),
+                    fetch('/api/audit').then(r => r.json())
+                ]);
+
+                _cachedEntities = entities;
+                _cachedArticles = articles;
+                _cachedClusters = clusters;
+                _cachedHandles = handles;
+                _cachedEdges = edges;
+                _cachedHitl = hitl;
+                _cachedAudit = audit;
+
+                // Update KPI counters
+                document.getElementById('kpi-entities').innerText = entities.length;
+                document.getElementById('kpi-handles').innerText = handles.length;
+                document.getElementById('kpi-clusters').innerText = clusters.length;
+                document.getElementById('kpi-edges').innerText = edges.length;
+                document.getElementById('kpi-hitl').innerText = hitl.length;
+                document.getElementById('kpi-audit').innerText = audit.length;
+
+                // Update Badges
+                document.getElementById('badge-entities').innerText = entities.length;
+                document.getElementById('badge-handles').innerText = handles.length;
+                document.getElementById('badge-clusters').innerText = clusters.length;
+                document.getElementById('badge-articles').innerText = articles.length;
+                document.getElementById('badge-graph').innerText = entities.length + handles.length;
+                document.getElementById('badge-edges').innerText = edges.length;
+                document.getElementById('badge-hitl').innerText = hitl.length;
+                document.getElementById('badge-audit').innerText = audit.length;
+
+                // Render Views
+                renderOverview();
+                renderEntities(entities);
+                renderHandles(handles);
+                renderClusters(clusters);
+                renderArticles(articles);
+                renderEdges(edges);
+                renderHitlQueue(hitl);
+                renderAuditTimeline(audit);
+
+            } catch (err) {
+                console.error("Data load failed:", err);
+                showToast("Failed to connect to Trinetra Engine", false);
+            }
+        }
+
+        // Render 1: Overview View
+        function renderOverview() {
+            // Overview clusters
+            const clustersEl = document.getElementById('overview-clusters-list');
+            if (!_cachedClusters.length) {
+                clustersEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.8rem;">No story clusters available. Ingest a feed to get started.</div>';
+            } else {
+                clustersEl.innerHTML = _cachedClusters.slice(0, 4).map(c => `
+                    <div style="padding: 8px 10px; background: var(--black-soft); border: 1px solid var(--border-subtle); border-radius: 4px; display: flex; justify-content: space-between; align-items: center;">
+                        <div>
+                            <div style="font-weight: 500; color: var(--off-white); font-size: 0.84rem;">${escapeHtml(c.canonical_title)}</div>
+                            <div class="mono" style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(c.canonical_domain)} &bull; ${c.citation_weight || 1} Wire Reprints Folded</div>
+                        </div>
+                        <button class="btn-action" onclick="triggerAutonomousDeepDive('${encodeURIComponent(c.cluster_id)}')" style="font-size: 0.74rem;">Deep Dive</button>
+                    </div>
+                `).join('');
+            }
+
+            // Overview HITL Banner
+            document.getElementById('overview-hitl-count').innerText = `${_cachedHitl.length} PENDING`;
+
+            // Overview Handles
+            const handlesEl = document.getElementById('overview-handles-list');
+            if (!_cachedHandles.length) {
+                handlesEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.8rem;">No handles resolved yet.</div>';
+            } else {
+                handlesEl.innerHTML = _cachedHandles.slice(0, 5).map(h => `
+                    <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 8px; background: var(--black-soft); border-radius: 4px; border: 1px solid var(--border-subtle); font-size: 0.78rem;">
+                        <div>
+                            <span class="mono" style="color: var(--silver-300); text-transform: uppercase;">[${escapeHtml(h.platform)}]</span>
+                            <a href="${encodeURI(h.profile_url || '')}" target="_blank" rel="noopener noreferrer" style="color: var(--off-white); font-weight: 500; text-decoration: none; margin-left: 4px;">@${escapeHtml(h.handle_name)}</a>
+                        </div>
+                        <span class="badge-pill badge-tier-${(h.confidence_tier || 'b').toLowerCase()}">${Math.round((h.confidence_score || 0) * 100)}%</span>
+                    </div>
+                `).join('');
+            }
+        }
+
+        // Render 2: Entities Table
+        function renderEntities(entities) {
+            const tbody = document.getElementById('entitiesTableBody');
+            if (!entities.length) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px;">No entities recorded. Ingest feeds or run topic discovery.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = entities.map(e => `
+                <tr>
+                    <td>
+                        <div style="font-weight: 600; color: var(--off-white); font-size: 0.88rem;">${escapeHtml(e.canonical_name)}</div>
+                        <div class="mono" style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(e.entity_id)}</div>
+                    </td>
+                    <td>
+                        <span class="badge-pill badge-tier-b">${escapeHtml(e.entity_type)}</span>
+                    </td>
+                    <td class="mono">
+                        ${e.qid ? `<a href="https://www.wikidata.org/wiki/${encodeURIComponent(e.qid)}" target="_blank" rel="noopener noreferrer" style="color: var(--silver-200); text-decoration: none;">${escapeHtml(e.qid)} ↗</a>` : '<span style="color: var(--text-muted);">&mdash;</span>'}
+                    </td>
+                    <td class="mono">
+                        ${Math.round((e.confidence_score || 1) * 100)}%
+                    </td>
+                    <td style="max-width: 320px;">
+                        ${e.transliteration_variants && e.transliteration_variants.length ? `<span class="mono" style="font-size: 0.72rem; color: var(--orange-light);">${e.transliteration_variants.map(escapeHtml).join(' • ')}</span><br>` : ''}
+                        <span style="font-size: 0.74rem; color: var(--text-secondary);">${escapeHtml(e.roles && e.roles.length ? e.roles.join(', ') : (e.parent_organizations && e.parent_organizations.length ? e.parent_organizations.join(', ') : 'Canonical Node'))}</span>
+                    </td>
+                    <td style="text-align: right;">
+                        <div style="display: inline-flex; gap: 6px;">
+                            <button class="btn-action" onclick="triggerEntityProfile('${encodeURIComponent(e.entity_id)}')" style="font-size: 0.74rem;">⚡ Profile</button>
+                            <button class="btn-action" onclick="openDossierDrawer('${encodeURIComponent(e.entity_id)}')" style="font-size: 0.74rem;">📂 Dossier</button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('');
+        }
+
+        function filterEntities() {
+            const q = (document.getElementById('entitySearchInput').value || '').toLowerCase();
+            const type = document.getElementById('entityTypeFilter').value;
+            const filtered = _cachedEntities.filter(e => {
+                const matchQ = e.canonical_name.toLowerCase().includes(q) || e.canonical_slug.toLowerCase().includes(q);
+                const matchType = type === 'ALL' || e.entity_type === type;
+                return matchQ && matchType;
+            });
+            renderEntities(filtered);
+        }
+
+        // Render 3: Handles Table
+        function renderHandles(handles) {
+            const tbody = document.getElementById('handlesTableBody');
+            if (!handles.length) {
+                tbody.innerHTML = '<tr><td colspan="7" style="text-align: center; color: var(--text-muted); padding: 24px;">No OSINT social handles resolved.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = handles.map(h => {
+                const tier = h.confidence_tier || (h.confidence_score >= 0.85 ? 'A' : 'B');
+                return `
+                <tr>
+                    <td class="mono" style="text-transform: uppercase; font-weight: 600; color: var(--off-white);">${escapeHtml(h.platform)}</td>
+                    <td>
+                        <a href="${encodeURI(h.profile_url || '')}" target="_blank" rel="noopener noreferrer" style="color: var(--off-white); font-weight: 500; text-decoration: none;">@${escapeHtml(h.handle_name)}</a>
+                        <span class="mono" style="font-size: 0.7rem; color: var(--text-muted); margin-left: 4px;">[${escapeHtml(h.scope || 'unknown')}]</span>
+                    </td>
+                    <td class="mono" style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(h.entity_id)}</td>
+                    <td><span class="badge-pill badge-tier-${tier.toLowerCase()}">Tier ${tier}</span></td>
+                    <td class="mono">${Math.round((h.confidence_score || 0) * 100)}%</td>
+                    <td><span style="color: ${h.status === 'confirmed' ? 'var(--success)' : 'var(--orange-light)'}; font-weight: 500;">${escapeHtml(h.status)}</span></td>
+                    <td style="font-size: 0.76rem; color: var(--text-muted);">
+                        ${h.loopback_confirmed ? '<span class="badge-pill badge-loopback" style="margin-right: 4px;">🔄 Loopback</span>' : ''}
+                        ${escapeHtml(h.evidence_snippet || h.verification_method || 'Discovered via OSINT')}
+                    </td>
+                </tr>
+                `;
+            }).join('');
+        }
+
+        function filterHandlesPlatform(platform, chipEl) {
+            document.querySelectorAll('#platformFilterChips .chip').forEach(c => c.classList.remove('active'));
+            chipEl.classList.add('active');
+            if (platform === 'ALL') {
+                renderHandles(_cachedHandles);
+            } else {
+                renderHandles(_cachedHandles.filter(h => h.platform.toLowerCase() === platform.toLowerCase()));
+            }
+        }
+
+        function filterHandles() {
+            const q = (document.getElementById('handleSearchInput').value || '').toLowerCase();
+            renderHandles(_cachedHandles.filter(h => h.handle_name.toLowerCase().includes(q) || h.entity_id.toLowerCase().includes(q)));
+        }
+
+        // Render 4: OSINT Investigation Workbench
+        function loadPreset(name, type, site) {
+            document.getElementById('wb-input-name').value = name;
+            document.getElementById('wb-input-type').value = type;
+            document.getElementById('wb-input-site').value = site;
+        }
+
+        async function executeWorkbenchResolution() {
+            const name = document.getElementById('wb-input-name').value.trim();
+            const type = document.getElementById('wb-input-type').value;
+            const site = document.getElementById('wb-input-site').value.trim();
+            const btn = document.getElementById('wb-submit-btn');
+
+            if (!name) {
+                showToast("Please enter an entity name to resolve", false);
+                return;
+            }
+
+            btn.disabled = true;
+            btn.innerText = "⏳ Executing 12 Connectors...";
+            document.getElementById('wb-pipeline-status').innerText = "DISPATCHING...";
+
+            // Simulate waterfall visual stepper
+            const stepIds = ['step-wikidata', 'step-eci', 'step-pib', 'step-footer', 'step-telegram', 'step-whatsapp', 'step-socialsearcher', 'step-dorks', 'step-loopback'];
+            stepIds.forEach(id => {
+                const el = document.getElementById(id);
+                if (el) { el.className = 'connector-step running'; el.querySelector('.mono').innerText = 'RUNNING'; }
+            });
+
+            try {
+                const resp = await fetch('/api/osint/resolve', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: name,
+                        entity_type: type,
+                        official_website: site || null
+                    })
+                });
+
+                if (!resp.ok) throw new Error("Resolution failed");
+                const res = await resp.json();
+
+                // Complete stepper
+                stepIds.forEach(id => {
+                    const el = document.getElementById(id);
+                    if (el) { el.className = 'connector-step success'; el.querySelector('.mono').innerText = 'DONE'; }
+                });
+                document.getElementById('wb-pipeline-status').innerText = "COMPLETE";
+
+                document.getElementById('wb-results-counter').innerText = `${res.handles.length} RESOLVED`;
+
+                const deck = document.getElementById('wb-results-deck');
+                if (!res.handles.length) {
+                    deck.innerHTML = `<div style="color: var(--text-muted); text-align: center; margin: auto;">No social handles discovered for ${escapeHtml(name)}.</div>`;
+                } else {
+                    deck.innerHTML = `
+                        <div style="padding: 10px; background: var(--black-soft); border: 1px solid var(--border-subtle); border-radius: 4px; font-size: 0.8rem;">
+                            <strong style="color: var(--off-white);">${escapeHtml(res.entity.canonical_name)}</strong>
+                            <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); margin-top: 2px;">Transliterations: ${res.transliteration_variants.map(escapeHtml).join(', ') || 'Standard Latin'}</div>
+                        </div>
+                    ` + res.handles.map(h => `
+                        <div class="intel-card" style="border-left: 3px solid ${h.confidence_score >= 0.85 ? 'var(--success)' : 'var(--orange-light)'};">
+                            <div class="card-top">
+                                <div>
+                                    <span class="mono" style="text-transform: uppercase; font-size: 0.76rem; color: var(--silver-300);">[${escapeHtml(h.platform)}]</span>
+                                    <a href="${encodeURI(h.profile_url || '')}" target="_blank" rel="noopener noreferrer" style="color: var(--off-white); font-weight: 600; text-decoration: none; margin-left: 4px;">@${escapeHtml(h.handle_name)}</a>
+                                </div>
+                                <span class="badge-pill badge-tier-${(h.confidence_tier || 'b').toLowerCase()}">Tier ${escapeHtml(h.confidence_tier || 'B')} &bull; ${Math.round((h.confidence_score || 0) * 100)}%</span>
+                            </div>
+                            <div class="card-body-text" style="font-size: 0.76rem;">
+                                ${escapeHtml(h.evidence_snippet || h.bio_text || 'Discovered through active connectors')}
+                            </div>
+                        </div>
+                    `).join('');
+                }
+
+                showToast(`Resolved ${res.handles.length} handles for ${name}!`);
+                loadAllData();
+
+            } catch (err) {
+                showToast("Resolution error: " + err.message, false);
+                document.getElementById('wb-pipeline-status').innerText = "FAILED";
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "🚀 Execute 12-Connector Resolution";
+            }
+        }
+
+        // Render 5: Story Clusters
+        function renderClusters(clusters) {
+            const grid = document.getElementById('clustersGrid');
+            if (!clusters.length) {
+                grid.innerHTML = '<div style="color: var(--text-muted); grid-column: 1/-1;">No story clusters created.</div>';
+                return;
+            }
+
+            grid.innerHTML = clusters.map(c => `
+                <div class="intel-card">
+                    <div class="card-top">
+                        <div class="card-title">${escapeHtml(c.canonical_title)}</div>
+                    </div>
+                    <div class="card-subtitle mono">${escapeHtml(c.canonical_domain)} &bull; Cluster ID: ${escapeHtml((c.cluster_id || '').substring(0, 10))}</div>
+                    <div class="card-body-text">
+                        ${escapeHtml(c.summary || 'Near-duplicate story cluster folded with MinHash LSH.')}
+                    </div>
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px;">
+                        <span class="badge-pill badge-tier-b">⚡ ${c.citation_weight || 1} Reprints Folded</span>
+                        <button class="btn-action" onclick="triggerAutonomousDeepDive('${encodeURIComponent(c.cluster_id)}')" style="font-size: 0.74rem;">🔍 Deep Dive</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Render 6: Articles
+        function renderArticles(articles) {
+            const grid = document.getElementById('articlesGrid');
+            if (!articles.length) {
+                grid.innerHTML = '<div style="color: var(--text-muted); grid-column: 1/-1;">No raw articles ingested.</div>';
+                return;
+            }
+
+            grid.innerHTML = articles.map(a => `
+                <div class="intel-card">
+                    <div class="card-top">
+                        <div class="card-title" style="font-size: 0.9rem;">${escapeHtml(a.title)}</div>
+                    </div>
+                    <div class="card-subtitle mono">${escapeHtml(a.domain)} &bull; ${escapeHtml(new Date(a.published_at).toLocaleDateString())}</div>
+                    <div class="card-body-text" style="font-size: 0.78rem;">
+                        ${escapeHtml(a.body_text ? a.body_text.substring(0, 260) + '...' : 'No body text extracted.')}
+                    </div>
+                    <div class="card-actions">
+                        <span class="mono" style="font-size: 0.72rem; color: var(--text-muted);">${a.word_count || 0} words</span>
+                        <a href="${encodeURI(a.url || '')}" target="_blank" rel="noopener noreferrer" style="margin-left: auto; color: var(--silver-300); font-size: 0.74rem; text-decoration: none;">Source Link ↗</a>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function filterArticles() {
+            const q = (document.getElementById('articleSearchInput').value || '').toLowerCase();
+            renderArticles(_cachedArticles.filter(a => a.title.toLowerCase().includes(q) || a.domain.toLowerCase().includes(q)));
+        }
+
+        // Render 7: Bi-Temporal Edges
+        function renderEdges(edges) {
+            const tbody = document.getElementById('edgesTableBody');
+            if (!edges.length) {
+                tbody.innerHTML = '<tr><td colspan="6" style="text-align: center; color: var(--text-muted); padding: 24px;">No bi-temporal edges recorded.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = edges.map(e => `
+                <tr>
+                    <td><span class="badge-pill badge-tier-b mono">${escapeHtml(e.relation_type)}</span></td>
+                    <td class="mono" style="font-size: 0.72rem;">${escapeHtml(e.source_id)}</td>
+                    <td class="mono" style="font-size: 0.72rem;">${escapeHtml(e.target_id)}</td>
+                    <td class="mono">${Math.round((e.confidence_score || 0) * 100)}%</td>
+                    <td class="mono" style="font-size: 0.72rem; color: var(--text-muted);">${e.valid_from ? `${escapeHtml(e.valid_from.substring(0, 10))} &rarr; ${e.valid_to ? escapeHtml(e.valid_to.substring(0, 10)) : 'active'}` : 'Indefinite'}</td>
+                    <td class="mono" style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(new Date(e.asserted_at).toLocaleDateString())}</td>
+                </tr>
+            `).join('');
+        }
+
+        // Render 8: HITL Review Queue with Optimistic UI
+        function renderHitlQueue(items) {
+            const container = document.getElementById('hitlQueueContainer');
+            if (!items.length) {
+                container.innerHTML = '<div style="color: var(--text-muted); grid-column: 1/-1; padding: 24px; text-align: center; border: 1px dashed var(--border-subtle); border-radius: 6px;">Triage queue is clear! All ambiguous handles verified.</div>';
+                return;
+            }
+
+            container.innerHTML = items.map(item => {
+                const meta = item.candidate_metadata || {};
+                const isPreApproved = meta.pre_approved || item.confidence_score >= 0.85;
+                const tier = meta.confidence_tier || (isPreApproved ? 'A' : 'B');
+
+                return `
+                <div class="intel-card" id="hitl-card-${escapeHtml(item.item_id)}" style="border-left: 3px solid ${isPreApproved ? 'var(--success)' : 'var(--orange-light)'};">
+                    <div class="card-top">
+                        <div>
+                            <div class="card-title">${escapeHtml(item.entity_name)} &rarr; ${escapeHtml(item.target_name)}</div>
+                            <div class="card-subtitle mono">${escapeHtml(item.source_url)}</div>
+                        </div>
+                        <span class="badge-pill badge-tier-${tier.toLowerCase()}">${Math.round((item.confidence_score || 0) * 100)}%</span>
+                    </div>
+                    <div class="card-body-text" style="background: var(--black-soft); padding: 8px; border-radius: 4px; font-size: 0.78rem;">
+                        <strong>Evidence:</strong> ${escapeHtml(item.source_excerpt || 'Discovered handle link')}
+                    </div>
+                    <div style="font-size: 0.74rem;">
+                        <a href="https://www.social-searcher.com/search-users/?q=${encodeURIComponent(item.entity_name)}" target="_blank" rel="noopener noreferrer" style="color: var(--silver-300); text-decoration: none;">🔍 Search on Social Searcher &rarr;</a>
+                    </div>
+                    <div class="card-actions">
+                        <button class="btn-action-primary" onclick="submitReviewOptimistic('${encodeURIComponent(item.item_id)}', 'approve')" style="flex: 1; justify-content: center; font-size: 0.76rem;">
+                            ${isPreApproved ? '✅ Confirm' : 'Approve'}
+                        </button>
+                        <button class="btn-action" onclick="submitReviewOptimistic('${encodeURIComponent(item.item_id)}', 'reject')" style="flex: 1; justify-content: center; font-size: 0.76rem; color: var(--red-light);">
+                            Reject &amp; Restrict
+                        </button>
+                    </div>
+                </div>
+                `;
+            }).join('');
+        }
+
+        async function submitReviewOptimistic(encodedItemId, decision) {
+            const itemId = decodeURIComponent(encodedItemId);
+            // Optimistic removal from DOM
+            const card = document.getElementById(`hitl-card-${itemId}`);
+            if (card) {
+                card.style.opacity = '0.4';
+                card.style.pointerEvents = 'none';
+            }
+
+            try {
+                const resp = await fetch('/api/hitl/review', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ item_id: itemId, decision: decision })
+                });
+                if (resp.ok) {
+                    showToast(`Item ${decision}d successfully!`);
+                    if (card) card.remove();
+                    _cachedHitl = _cachedHitl.filter(i => i.item_id !== itemId);
+                    document.getElementById('kpi-hitl').innerText = _cachedHitl.length;
+                    document.getElementById('badge-hitl').innerText = _cachedHitl.length;
+                    document.getElementById('overview-hitl-count').innerText = `${_cachedHitl.length} PENDING`;
+                } else {
+                    showToast("Review action failed", false);
+                    if (card) card.style.opacity = '1';
+                }
+            } catch (err) {
+                showToast("Network error submitting review", false);
+            }
+        }
+
+        // Render 9: Audit Timeline
+        function renderAuditTimeline(logs) {
+            const container = document.getElementById('auditTimelineContainer');
+            if (!logs.length) {
+                container.innerHTML = '<div style="color: var(--text-muted); font-size: 0.8rem;">No audit records recorded yet.</div>';
+                return;
+            }
+
+            container.innerHTML = logs.map((l, idx) => `
+                <div style="background: var(--graphite); border: 1px solid var(--border-subtle); border-radius: 4px; padding: 10px 14px; display: flex; flex-direction: column; gap: 4px;">
+                    <div style="display: flex; justify-content: space-between; align-items: center;">
+                        <span class="mono" style="font-weight: 600; color: var(--off-white); font-size: 0.8rem;">${escapeHtml(l.action)}</span>
+                        <span class="mono" style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(new Date(l.timestamp).toLocaleTimeString())}</span>
+                    </div>
+                    <div style="font-size: 0.74rem; color: var(--text-secondary);">
+                        Actor: <strong class="mono" style="color: var(--silver-200);">${escapeHtml(l.actor)}</strong>
+                        ${l.entity_id ? `&bull; Target: <span class="mono" style="color: var(--silver-300);">${escapeHtml(l.entity_id)}</span>` : ''}
+                    </div>
+                    <div style="margin-top: 4px;">
+                        <span class="mono" style="font-size: 0.68rem; color: var(--text-muted); cursor: pointer; text-decoration: underline;" onclick="toggleAuditDetails(${idx})">View telemetry payload &darr;</span>
+                        <pre id="audit-details-${idx}" class="mono" style="display: none; background: var(--black-soft); padding: 8px; border-radius: 4px; font-size: 0.72rem; color: var(--silver-300); overflow-x: auto; margin-top: 4px;">${escapeHtml(JSON.stringify(l.details, null, 2))}</pre>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        function toggleAuditDetails(idx) {
+            const el = document.getElementById(`audit-details-${idx}`);
+            if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
+        }
+
+        function filterAudit() {
+            const q = (document.getElementById('auditSearchInput').value || '').toLowerCase();
+            renderAuditTimeline(_cachedAudit.filter(l => l.action.toLowerCase().includes(q) || l.actor.toLowerCase().includes(q)));
+        }
+
+        // 360° Entity Dossier Slide-Over Sheet
+        async function openDossierDrawer(encodedEntityId) {
+            const entityId = decodeURIComponent(encodedEntityId);
+            const drawer = document.getElementById('dossierDrawer');
+            const backdrop = document.getElementById('drawerBackdrop');
+            const body = document.getElementById('dossierBody');
+
+            document.getElementById('dossier-name').innerText = entityId;
+            document.getElementById('dossier-slug').innerText = "Loading 360° Dossier...";
+            body.innerHTML = '<div style="color: var(--text-muted); text-align: center; padding: 40px;">Fetching consolidated intelligence...</div>';
+
+            drawer.classList.add('open');
+            backdrop.classList.add('active');
+
+            try {
+                const resp = await fetch(`/api/entities/${encodeURIComponent(entityId)}/dossier`);
+                if (!resp.ok) throw new Error("Dossier fetch failed");
+                const data = await resp.json();
+                const ent = data.entity;
+                const pMap = ent.platform_handles_map || {};
+
+                document.getElementById('dossier-name').innerText = ent.canonical_name;
+                document.getElementById('dossier-slug').innerText = ent.entity_id;
+
+                body.innerHTML = `
+                    <div style="background: var(--graphite); padding: 14px; border-radius: 6px; border: 1px solid var(--border-subtle);">
+                        <div style="display: flex; justify-content: space-between;">
+                            <span class="badge-pill badge-tier-b">${escapeHtml(ent.entity_type)}</span>
+                            <span class="mono" style="font-size: 0.74rem; color: var(--silver-300);">Confidence: ${Math.round((ent.confidence_score || 1) * 100)}%</span>
+                        </div>
+                        <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 8px;">
+                            ${escapeHtml(ent.bio_summary || 'Canonical intelligence profile node.')}
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;">6-Platform Resolution Grid</div>
+                        <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px;">
+                            ${['x', 'telegram', 'instagram', 'facebook', 'reddit', 'youtube'].map(p => {
+                                let pRes = pMap[p] || {};
+                                if (!pRes.handle && data.handles) {
+                                    const matchH = data.handles.find(h => (h.platform || '').toLowerCase() === p);
+                                    if (matchH) {
+                                        pRes = { handle: matchH.handle_name, status: matchH.status || 'resolved', confidence: matchH.confidence_score };
+                                    }
+                                }
+                                const hasHandle = Boolean(pRes.handle);
+                                const isConfirmed = pRes.status === 'confirmed' || pRes.status === 'resolved' || (pRes.confidence && pRes.confidence >= 0.85);
+                                const isPending = hasHandle && !isConfirmed;
+                                const statusColor = isConfirmed ? 'var(--off-white)' : (isPending ? 'var(--orange-light)' : 'var(--text-muted)');
+                                const borderColor = isConfirmed ? 'var(--border-strong)' : (isPending ? 'rgba(245, 193, 138, 0.35)' : 'var(--border-subtle)');
+                                return `
+                                    <div style="background: var(--graphite); border: 1px solid ${borderColor}; padding: 8px 10px; border-radius: 4px;">
+                                        <div style="display: flex; justify-content: space-between; align-items: center;">
+                                            <span class="mono" style="font-size: 0.72rem; text-transform: uppercase; color: var(--silver-400);">${p}</span>
+                                            ${isPending ? '<span class="mono" style="font-size: 0.65rem; color: var(--orange-light);">PENDING</span>' : (isConfirmed ? '<span class="mono" style="font-size: 0.65rem; color: var(--success);">VERIFIED</span>' : '')}
+                                        </div>
+                                        <div style="font-size: 0.8rem; font-weight: 500; color: ${statusColor}; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                            ${hasHandle ? `@${escapeHtml(pRes.handle)}` : '&mdash;'}
+                                        </div>
+                                    </div>
+                                `;
+                            }).join('')}
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;">Verified Social Accounts (${data.handles.length})</div>
+                        <div style="display: flex; flex-direction: column; gap: 6px;">
+                            ${data.handles.map(h => `
+                                <div style="background: var(--graphite); padding: 8px 12px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border-subtle);">
+                                    <div>
+                                        <span class="mono" style="color: var(--silver-300); text-transform: uppercase;">[${escapeHtml(h.platform)}]</span>
+                                        <a href="${encodeURI(h.profile_url || '')}" target="_blank" rel="noopener noreferrer" style="color: var(--off-white); font-weight: 500; text-decoration: none; margin-left: 4px;">@${escapeHtml(h.handle_name)}</a>
+                                    </div>
+                                    <span class="badge-pill badge-tier-${(h.confidence_tier || 'b').toLowerCase()}">${Math.round((h.confidence_score || 0) * 100)}%</span>
+                                </div>
+                            `).join('') || '<div style="color: var(--text-muted); font-size: 0.78rem;">No handles linked.</div>'}
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 8px;">Verified Contact Points</div>
+                        <div style="display: flex; flex-direction: column; gap: 6px;">
+                            ${data.contact_points.map(c => `
+                                <div style="background: var(--graphite); padding: 8px 12px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border-subtle); font-size: 0.8rem;">
+                                    <span class="mono" style="color: var(--off-white);">${escapeHtml(c.value)}</span>
+                                    <span style="font-size: 0.72rem; color: var(--text-muted);">${escapeHtml(c.role_description || c.scope)}</span>
+                                </div>
+                            `).join('') || '<div style="color: var(--text-muted); font-size: 0.78rem;">No public contact points verified.</div>'}
+                        </div>
+                    </div>
+                `;
+            } catch (err) {
+                body.innerHTML = `<div style="color: var(--danger); padding: 20px;">Error: ${err.message}</div>`;
+            }
+        }
+
+        function closeDossierDrawer() {
+            document.getElementById('dossierDrawer').classList.remove('open');
+            document.getElementById('drawerBackdrop').classList.remove('active');
+        }
+
+        // Autonomous Deep Dive Trigger
+        async function triggerAutonomousDeepDive(encodedClusterId) {
+            const clusterId = decodeURIComponent(encodedClusterId);
+            showToast(`Launching Autonomous Deep Dive for ${clusterId.substring(0,8)}...`);
+            try {
+                const resp = await fetch('/api/deepdive/cluster', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ cluster_id: clusterId })
+                });
+                if (!resp.ok) throw new Error("Deep dive execution failed");
+                const res = await resp.json();
+
+                // Open Drawer with report
+                const drawer = document.getElementById('dossierDrawer');
+                const backdrop = document.getElementById('drawerBackdrop');
+                const body = document.getElementById('dossierBody');
+
+                document.getElementById('dossier-name').innerText = "Deep Dive Report";
+                document.getElementById('dossier-slug').innerText = clusterId;
+
+                body.innerHTML = `
+                    <div style="background: var(--graphite); padding: 14px; border-radius: 6px; border: 1px solid var(--border-subtle);">
+                        <div class="mono" style="color: var(--success); font-weight: 600;">✅ AUTONOMOUS INVESTIGATION COMPLETE (${res.execution_time_seconds}s)</div>
+                        <div style="font-size: 0.82rem; color: var(--text-secondary); margin-top: 6px;">
+                            Journalistic Depth Score: <strong>${res.depth_score}</strong> &bull; Supplementary Articles: <strong>${res.pivot_articles_count}</strong>
+                        </div>
+                    </div>
+
+                    <div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Dispatched Search Pivots</div>
+                        <ul style="margin-left: 18px; font-size: 0.78rem; color: var(--text-secondary);">
+                            ${(res.expansion_queries || []).map(q => `<li>${escapeHtml(q)}</li>`).join('')}
+                        </ul>
+                    </div>
+
+                    <div>
+                        <div class="mono" style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; margin-bottom: 6px;">Profiled Personalities (${(res.profiled_persons || []).length})</div>
+                        <div style="display: flex; flex-direction: column; gap: 6px;">
+                            ${(res.profiled_persons || []).map(p => `
+                                <div style="background: var(--graphite); padding: 8px 12px; border-radius: 4px; display: flex; justify-content: space-between; align-items: center; border: 1px solid var(--border-subtle);">
+                                    <div>
+                                        <strong style="color: var(--off-white);">${escapeHtml(p.name)}</strong>
+                                        <div class="mono" style="font-size: 0.7rem; color: var(--text-muted);">${escapeHtml(p.role)} &bull; ${escapeHtml(p.organization)}</div>
+                                    </div>
+                                    <button class="btn-action" onclick="openDossierDrawer('${encodeURIComponent(p.entity_id)}')" style="font-size: 0.72rem;">Dossier</button>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+
+                drawer.classList.add('open');
+                backdrop.classList.add('active');
+                loadAllData();
+
+            } catch (err) {
+                showToast("Deep dive failed: " + err.message, false);
+            }
+        }
+
+        async function triggerEntityProfile(encodedEntityId) {
+            const entityId = decodeURIComponent(encodedEntityId);
+            showToast(`Profiling OSINT footprint for ${entityId}...`);
+            try {
+                const resp = await fetch('/api/deepdive/entity', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ entity_id: entityId })
+                });
+                if (resp.ok) {
+                    showToast("OSINT footprint profiling complete!");
+                    loadAllData();
+                } else {
+                    showToast("Profiling failed", false);
+                }
+            } catch (err) {
+                showToast("Error profiling entity: " + err.message, false);
+            }
+        }
+
+        // Quick Topic Discovery Trigger
+        async function runDiscovery() {
+            const input = document.getElementById('quickTopicInput');
+            const topic = input.value.trim();
+            if (!topic) {
+                showToast("Please enter an investigation topic", false);
+                return;
+            }
+            showToast(`Starting discovery for "${topic}"...`);
+            try {
+                const resp = await fetch('/api/ingest/topic', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ topic: topic, limit: 15, concurrency: 5 })
+                });
+                if (!resp.ok) throw new Error("Topic discovery failed");
+                showToast(`Discovery complete for "${topic}"!`);
+                input.value = '';
+                loadAllData();
+            } catch (err) {
+                showToast("Discovery error: " + err.message, false);
+            }
+        }
+
+        // Feed Ingestion Dialog Handlers
+        function openFeedIngestDialog() {
+            document.getElementById('feedIngestModal').classList.add('active');
+        }
+
+        function closeFeedIngestDialog() {
+            document.getElementById('feedIngestModal').classList.remove('active');
+        }
+
+        async function submitFeedIngestion() {
+            const url = document.getElementById('feedUrlInput').value.trim();
+            const limit = parseInt(document.getElementById('feedLimitInput').value, 10) || 20;
+            const conc = parseInt(document.getElementById('feedConcurrencyInput').value, 10) || 5;
+
+            if (!url) {
+                showToast("Please provide a valid RSS URL", false);
+                return;
+            }
+
+            closeFeedIngestDialog();
+            showToast(`Ingesting feed: ${url}...`);
+
+            try {
+                const resp = await fetch('/api/ingest/feed', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ feed_url: url, limit: limit, concurrency: conc })
+                });
+                if (!resp.ok) throw new Error("Feed ingestion failed");
+                showToast("Feed ingestion & deduplication finished!");
+                loadAllData();
+            } catch (err) {
+                showToast("Ingestion error: " + err.message, false);
+            }
+        }
+
+        // Knowledge Graph Cytoscape Canvas
+        async function renderKnowledgeGraph() {
+            try {
+                const resp = await fetch('/api/graph/cytoscape');
+                if (!resp.ok) return;
+                const elements = await resp.json();
+
+                cy = cytoscape({
+                    container: document.getElementById('cy-canvas'),
+                    elements: elements,
+                    style: [
+                        {
+                            selector: 'node',
+                            style: {
+                                'background-color': '#b9b9b2',
+                                'label': 'data(label)',
+                                'color': '#f4f4f2',
+                                'font-family': 'JetBrains Mono, monospace',
+                                'font-size': '10px',
+                                'text-valign': 'bottom',
+                                'text-margin-y': 4,
+                                'width': 18,
+                                'height': 18
+                            }
+                        },
+                        {
+                            selector: 'node[type = "PERSON"]',
+                            style: { 'background-color': '#deded9' }
+                        },
+                        {
+                            selector: 'node[type = "HANDLE"]',
+                            style: { 'background-color': '#f5c18a', 'width': 12, 'height': 12 }
+                        },
+                        {
+                            selector: 'edge',
+                            style: {
+                                'width': 1.2,
+                                'line-color': '#444444',
+                                'target-arrow-color': '#666666',
+                                'target-arrow-shape': 'triangle',
+                                'curve-style': 'bezier'
+                            }
+                        }
+                    ],
+                    layout: { name: 'cose', animate: false }
+                });
+
+                cy.on('tap', 'node', function(evt) {
+                    const node = evt.target;
+                    const data = node.data();
+                    const inspector = document.getElementById('nodeInspector');
+                    inspector.style.display = 'flex';
+                    document.getElementById('insp-name').innerText = data.label || data.id;
+                    document.getElementById('insp-type').innerText = data.type || 'NODE';
+                    document.getElementById('insp-id').innerText = data.id;
+                    document.getElementById('insp-meta').innerText = `Connected edges: ${node.connectedEdges().length}`;
+
+                    document.getElementById('insp-dossier-btn').onclick = () => openDossierDrawer(encodeURIComponent(data.id));
+                    document.getElementById('insp-profile-btn').onclick = () => triggerEntityProfile(encodeURIComponent(data.id));
+                });
+
+            } catch (err) {
+                console.error("Cytoscape init error:", err);
+            }
+        }
+
+        function applyCyLayout(name) {
+            if (!cy) return;
+            cy.layout({ name: name, animate: true, animationDuration: 400 }).run();
+        }
+
+        function cyFitView() {
+            if (cy) cy.fit(undefined, 30);
+        }
+
+        // Export Tools
+        async function exportCypherQueries() {
+            try {
+                const resp = await fetch('/api/export/cypher');
+                const text = await resp.text();
+                await navigator.clipboard.writeText(text);
+                showToast("Neo4j Cypher statements copied to clipboard!");
+            } catch (err) {
+                showToast("Could not copy Cypher queries", false);
+            }
+        }
+
+        async function exportD3Json() {
+            try {
+                const resp = await fetch('/api/export/d3');
+                const json = await resp.json();
+                const blob = new Blob([JSON.stringify(json, null, 2)], { type: 'application/json' });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `trinetra_graph_${Date.now()}.json`;
+                a.click();
+                showToast("D3 JSON exported!");
+            } catch (err) {
+                showToast("Failed to export D3 JSON", false);
+            }
+        }
+
+        async function triggerClearDatabase() {
+            if (!confirm("Are you sure you want to permanently clear all data in the database? This cannot be undone.")) return;
+            showToast("Purging all database tables and knowledge graph...");
+            try {
+                const resp = await fetch('/api/db/clear', { method: 'POST' });
+                if (!resp.ok) throw new Error("Server returned error clearing database");
+                showToast("All database data has been completely cleared!");
+                loadAllData();
+            } catch (err) {
+                showToast("Error clearing database: " + err.message, false);
+            }
+        }
+
+        // Command Palette Handlers (Ctrl+K)
+        function openCommandPalette() {
+            document.getElementById('commandPalette').classList.add('active');
+            const input = document.getElementById('paletteInput');
+            input.value = '';
+            input.focus();
+            handlePaletteSearch();
+        }
+
+        function closeCommandPalette() {
+            document.getElementById('commandPalette').classList.remove('active');
+        }
+
+        function handlePaletteBackdropClick(e) {
+            if (e.target.id === 'commandPalette') closeCommandPalette();
+        }
+
+        window.addEventListener('keydown', (e) => {
+            if ((e.ctrlKey || e.metaKey) && e.key === 'k') {
+                e.preventDefault();
+                openCommandPalette();
+            }
+            if (e.key === 'Escape') {
+                closeCommandPalette();
+                closeDossierDrawer();
+                closeFeedIngestDialog();
+            }
+        });
+
+        function handlePaletteSearch() {
+            const q = (document.getElementById('paletteInput').value || '').toLowerCase();
+            const resultsEl = document.getElementById('paletteResults');
+
+            const staticCommands = [
+                { title: "Navigate: Overview", icon: "📊", action: () => navigateTo('overview') },
+                { title: "Navigate: OSINT Workbench", icon: "⚡", action: () => navigateTo('workbench') },
+                { title: "Navigate: Knowledge Graph Studio", icon: "🕸", action: () => navigateTo('graph') },
+                { title: "Navigate: HITL Triage Review", icon: "🛡", action: () => navigateTo('hitl') },
+                { title: "Action: Ingest Direct RSS Feed", icon: "➕", action: () => openFeedIngestDialog() },
+                { title: "Action: Copy Neo4j Cypher Script", icon: "📋", action: () => exportCypherQueries() },
+                { title: "Action: Clear All Database Data", icon: "🗑️", action: () => triggerClearDatabase() }
+            ];
+
+            const matchedEntities = _cachedEntities
+                .filter(e => e.canonical_name.toLowerCase().includes(q))
+                .slice(0, 4)
+                .map(e => ({ title: `Entity: ${e.canonical_name}`, icon: "👤", action: () => openDossierDrawer(encodeURIComponent(e.entity_id)) }));
+
+            const matchedHandles = _cachedHandles
+                .filter(h => h.handle_name.toLowerCase().includes(q))
+                .slice(0, 4)
+                .map(h => ({ title: `Handle: @${h.handle_name} (${h.platform})`, icon: "📱", action: () => navigateTo('handles') }));
+
+            const allItems = [...matchedEntities, ...matchedHandles, ...staticCommands.filter(c => c.title.toLowerCase().includes(q))];
+
+            if (!allItems.length) {
+                resultsEl.innerHTML = '<div style="color: var(--text-muted); font-size: 0.8rem; padding: 12px; text-align: center;">No matching items or commands.</div>';
+                return;
+            }
+
+            resultsEl.innerHTML = allItems.map((item, idx) => `
+                <div class="palette-item" onclick="executePaletteAction(${idx})">
+                    <div style="display: flex; align-items: center; gap: 8px;">
+                        <span>${item.icon}</span>
+                        <span>${escapeHtml(item.title)}</span>
+                    </div>
+                    <span class="spotlight-shortcut">↵</span>
+                </div>
+            `).join('');
+
+            window._paletteActions = allItems.map(i => i.action);
+        }
+
+        function executePaletteAction(idx) {
+            closeCommandPalette();
+            if (window._paletteActions && window._paletteActions[idx]) {
+                window._paletteActions[idx]();
+            }
+        }
+
+        // Bootstrap on DOM Ready
+        document.addEventListener('DOMContentLoaded', () => {
+            const hash = window.location.hash.replace('#', '') || 'overview';
+            navigateTo(hash);
+            loadAllData();
+        });
+    </script>
+</body>
+</html>

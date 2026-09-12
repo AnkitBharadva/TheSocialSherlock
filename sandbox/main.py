@@ -1,0 +1,208 @@
+"""
+OSINT Pipeline — FastAPI Application Entrypoint.
+Assembles all routes, middleware, and startup hooks.
+"""
+import os
+import sys
+import asyncio
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import config
+
+
+# ─── Lifespan (startup/shutdown) ─────────────────────────────────────────────
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """Application startup and shutdown hooks."""
+    print("=" * 60)
+    print("  [+] OSINT / Trinetra Pipeline -- Starting Up")
+    print("=" * 60)
+
+    # 1. Initialize PostgreSQL tables
+    try:
+        from app.db.database import init_db
+        await init_db()
+        print("  [OK] PostgreSQL tables initialized")
+    except Exception as e:
+        print(f"  [WARN] PostgreSQL init failed: {e}")
+        print("         Make sure PostgreSQL is running and DATABASE_URL is correct")
+
+    # 2. Initialize Qdrant collection
+    try:
+        from app.db.qdrant_client import qdrant_manager
+        qdrant_manager.ensure_collection()
+        print("  [OK] Qdrant collection ready")
+    except Exception as e:
+        print(f"  [WARN] Qdrant init failed: {e}")
+        print("         Make sure Qdrant is running and QDRANT_URL is correct")
+
+    # 3. Create default superuser if none exist
+    try:
+        from app.db.database import AsyncSessionLocal
+        from app.db.schemas import User, UserRole
+        from app.admin.auth import hash_password
+        from sqlalchemy import select, func
+
+        async with AsyncSessionLocal() as session:
+            count = (await session.execute(select(func.count(User.id)))).scalar()
+            if count == 0:
+                admin = User(
+                    username="admin",
+                    email="admin@osint.local",
+                    hashed_password=hash_password("admin123"),
+                    role=UserRole.SUPERUSER,
+                )
+                session.add(admin)
+                await session.commit()
+                print("  [OK] Default superuser created (admin / admin123)")
+            else:
+                print(f"  [OK] Found {count} existing users")
+    except Exception as e:
+        print(f"  [WARN] User setup failed: {e}")
+
+    # 4. Check LLM connectivity
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=5) as client:
+            resp = await client.get(f"{config.LLM_BASE_URL}/models")
+            if resp.status_code == 200:
+                models = resp.json().get("data", [])
+                model_names = [m.get("id", "?") for m in models]
+                print(f"  [OK] LLM Server connected -- Models: {', '.join(model_names)}")
+            else:
+                print(f"  [WARN] LLM Server responded with {resp.status_code}")
+    except Exception:
+        print(f"  [WARN] LLM Server unreachable at {config.LLM_BASE_URL}")
+        print("         Start LM Studio and load Qwen 3.5 to enable classification & chat")
+
+    # 5. Start background scheduler
+    try:
+        from app.scheduler import start_scheduler
+        start_scheduler(interval_minutes=60, run_immediately=True)
+        print("  [OK] Background scheduler started (crawling every 60 min)")
+    except Exception as e:
+        print(f"  [WARN] Scheduler failed to start: {e}")
+
+    print("=" * 60)
+    print(f"  [*] Admin Panel: http://localhost:{config.APP_PORT}")
+    print(f"  [*] API Docs:    http://localhost:{config.APP_PORT}/docs")
+    print("=" * 60)
+
+    yield  # App runs here
+
+    # Shutdown
+    try:
+        from app.scheduler import stop_scheduler
+        stop_scheduler()
+    except Exception:
+        pass
+    print("\n[+] OSINT / Trinetra Pipeline -- Shutting Down")
+
+
+# ─── FastAPI App ──────────────────────────────────────────────────────────────
+
+app = FastAPI(
+    title="OSINT Intelligence Pipeline",
+    description="Multi-agent OSINT scraping, analysis, and predictive intelligence platform",
+    version="1.0.0",
+    lifespan=lifespan,
+)
+
+# ─── CORS ─────────────────────────────────────────────────────────────────────
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=config.CORS_ORIGINS,
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+# ─── Security Headers Middleware ──────────────────────────────────────────────
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["X-XSS-Protection"] = "1; mode=block"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    return response
+
+
+# ─── Register API Routers ────────────────────────────────────────────────────
+
+from app.admin.routes import router as admin_router
+from app.chatbot.routes import router as chat_router
+from app.services.investigate import router as investigate_router
+
+app.include_router(admin_router)
+app.include_router(chat_router)
+app.include_router(investigate_router)
+
+
+# ─── Health Check ─────────────────────────────────────────────────────────────
+
+@app.get("/health")
+async def health_check():
+    """Health check endpoint."""
+    checks = {"status": "healthy", "services": {}}
+
+    # Check PostgreSQL
+    try:
+        from app.db.database import AsyncSessionLocal
+        from sqlalchemy import text
+        async with AsyncSessionLocal() as session:
+            await session.execute(text("SELECT 1"))
+        checks["services"]["postgresql"] = "connected"
+    except Exception as e:
+        checks["services"]["postgresql"] = f"error: {str(e)}"
+        checks["status"] = "degraded"
+
+    # Check Qdrant
+    try:
+        from app.db.qdrant_client import qdrant_manager
+        info = qdrant_manager.get_collection_info()
+        checks["services"]["qdrant"] = info.get("status", "unknown")
+    except Exception as e:
+        checks["services"]["qdrant"] = f"error: {str(e)}"
+        checks["status"] = "degraded"
+
+    # Check LLM
+    try:
+        import httpx
+        async with httpx.AsyncClient(timeout=3) as client:
+            resp = await client.get(f"{config.LLM_BASE_URL}/models")
+            checks["services"]["llm"] = "connected" if resp.status_code == 200 else "unreachable"
+    except Exception:
+        checks["services"]["llm"] = "unreachable"
+        checks["status"] = "degraded"
+
+    return checks
+
+
+# ─── Serve React Frontend (Static Build) ─────────────────────────────────────
+
+frontend_build = os.path.join(os.path.dirname(__file__), "frontend", "dist")
+if os.path.exists(frontend_build):
+    app.mount("/", StaticFiles(directory=frontend_build, html=True), name="frontend")
+
+
+# ─── Run with Uvicorn ────────────────────────────────────────────────────────
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(
+        "main:app",
+        host=config.APP_HOST,
+        port=config.APP_PORT,
+        reload=True,
+        log_level="info",
+    )

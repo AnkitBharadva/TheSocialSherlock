@@ -1,0 +1,9 @@
+'QdrantClient' object has no attribute 'search'
+Traceback (most recent call last):
+  File "/app/test_query2.py", line 4, in <module>
+    res = qdrant_manager.search(query="Iran Israel", score_threshold=0.0)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/app/app/db/qdrant_client.py", line 132, in search
+    results = self.client.search(
+              ^^^^^^^^^^^^^^^^^^
+AttributeError: 'QdrantClient' object has no attribute 'search'

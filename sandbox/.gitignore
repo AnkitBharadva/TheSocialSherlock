@@ -1,0 +1,13 @@
+.env
+__pycache__/
+*.pyc
+logs*.txt
+*.txt
+!requirements.txt
+!scan_report.txt
+!crawl_logs.txt
+!rpt.txt
+!err_qdrant.txt
+!trace.txt
+!LM_STUDIO_SETUP.md
+.aider*

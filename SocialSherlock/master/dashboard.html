@@ -1,0 +1,1254 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TRINETRA // Master Command Center &amp; Fleet Orchestrator</title>
+    <!-- Fonts: Inter & JetBrains Mono -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            /* Palette: Deep Graphite, Silver, Off-White, Semantic Light Red & Orange */
+            --black: #080808;
+            --black-soft: #111111;
+            --graphite: #181818;
+            --charcoal: #222222;
+
+            --silver-100: #f4f4f2;
+            --silver-200: #deded9;
+            --silver-300: #b9b9b2;
+            --silver-400: #92928b;
+            --silver-500: #6f6f68;
+
+            --off-white: #f7f6f1;
+            --off-white-soft: #eeede7;
+
+            --red-light: #f3aaa4;
+            --red: #df756d;
+            --red-deep: #b84e48;
+
+            --orange-light: #f5c18a;
+            --orange: #e69a4d;
+            --orange-deep: #bd7130;
+
+            --success: #b9d6c0;
+            --success-dark: #2d5a37;
+            --danger: var(--red-light);
+            --warning: var(--orange-light);
+
+            --border-subtle: rgba(255, 255, 255, 0.08);
+            --border-strong: rgba(255, 255, 255, 0.16);
+            --border-highlight: rgba(255, 255, 255, 0.28);
+
+            --text-primary: #f4f4f2;
+            --text-secondary: #b9b9b2;
+            --text-muted: #7f7f79;
+
+            --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            --font-mono: 'JetBrains Mono', monospace;
+
+            --shadow-card: 0 4px 20px rgba(0, 0, 0, 0.55);
+            --shadow-modal: 0 16px 48px rgba(0, 0, 0, 0.85);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body {
+            background-color: var(--black);
+            color: var(--text-primary);
+            font-family: var(--font-sans);
+            font-size: 13px;
+            line-height: 1.5;
+            display: flex;
+            flex-direction: column;
+            height: 100vh;
+            overflow: hidden;
+        }
+
+        /* ── Top Navigation Bar ── */
+        .master-header {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 10px 24px;
+            background-color: var(--black-soft);
+            border-bottom: 1px solid var(--border-subtle);
+            height: 54px;
+            flex-shrink: 0;
+        }
+
+        .brand-section {
+            display: flex;
+            align-items: center;
+            gap: 14px;
+        }
+
+        .brand-logo {
+            font-family: var(--font-mono);
+            font-size: 14px;
+            font-weight: 700;
+            letter-spacing: 1.5px;
+            color: var(--silver-100);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .brand-badge {
+            font-size: 10px;
+            font-family: var(--font-mono);
+            padding: 2px 7px;
+            border-radius: 4px;
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            color: var(--silver-300);
+        }
+
+        .cross-nav {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .cross-nav-item {
+            font-size: 11px;
+            font-family: var(--font-mono);
+            padding: 5px 12px;
+            border-radius: 4px;
+            text-decoration: none;
+            color: var(--silver-300);
+            border: 1px solid transparent;
+            transition: all 0.15s ease;
+        }
+
+        .cross-nav-item:hover {
+            color: var(--silver-100);
+            background-color: var(--graphite);
+            border-color: var(--border-subtle);
+        }
+
+        .cross-nav-item.active {
+            color: var(--silver-100);
+            background-color: var(--charcoal);
+            border-color: var(--border-strong);
+            font-weight: 600;
+        }
+
+        .header-actions {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .service-pill {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 11px;
+            font-family: var(--font-mono);
+            padding: 4px 10px;
+            border-radius: 4px;
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+        }
+
+        .status-dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background-color: #666;
+        }
+        .status-dot.online { background-color: var(--success); box-shadow: 0 0 6px rgba(185, 214, 192, 0.4); }
+        .status-dot.offline { background-color: var(--danger); }
+
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            padding: 6px 14px;
+            font-family: var(--font-sans);
+            font-size: 12px;
+            font-weight: 500;
+            border-radius: 4px;
+            border: 1px solid var(--border-subtle);
+            background-color: var(--graphite);
+            color: var(--silver-100);
+            cursor: pointer;
+            transition: all 0.15s ease;
+            text-decoration: none;
+        }
+
+        .btn:hover {
+            background-color: var(--charcoal);
+            border-color: var(--border-strong);
+        }
+
+        .btn-primary {
+            background-color: var(--silver-100);
+            color: var(--black);
+            font-weight: 600;
+            border: none;
+        }
+        .btn-primary:hover {
+            background-color: #fff;
+            box-shadow: 0 2px 10px rgba(255, 255, 255, 0.15);
+        }
+
+        .btn-command {
+            background-color: var(--red);
+            color: #fff;
+            font-weight: 600;
+            font-family: var(--font-mono);
+            letter-spacing: 0.5px;
+            border: 1px solid var(--red-deep);
+            padding: 8px 20px;
+            box-shadow: 0 2px 12px rgba(223, 117, 109, 0.3);
+        }
+        .btn-command:hover:not(:disabled) {
+            background-color: #e66056;
+            box-shadow: 0 4px 18px rgba(223, 117, 109, 0.5);
+        }
+        .btn-command:disabled {
+            opacity: 0.35;
+            cursor: not-allowed;
+            box-shadow: none;
+        }
+
+        /* ── Main Layout Workspace ── */
+        .master-container {
+            display: flex;
+            flex: 1;
+            overflow: hidden;
+        }
+
+        /* Sidebar Navigation & History */
+        .sidebar {
+            width: 280px;
+            background-color: var(--black-soft);
+            border-right: 1px solid var(--border-subtle);
+            display: flex;
+            flex-direction: column;
+            flex-shrink: 0;
+        }
+
+        .sidebar-header {
+            padding: 14px 16px;
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .sidebar-title {
+            font-size: 11px;
+            font-family: var(--font-mono);
+            color: var(--silver-400);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .mission-list {
+            flex: 1;
+            overflow-y: auto;
+            padding: 8px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+        }
+
+        .mission-card {
+            padding: 10px 12px;
+            border-radius: 4px;
+            background-color: transparent;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: all 0.15s ease;
+        }
+        .mission-card:hover {
+            background-color: var(--graphite);
+            border-color: var(--border-subtle);
+        }
+        .mission-card.active {
+            background-color: var(--charcoal);
+            border-color: var(--border-strong);
+        }
+
+        .mission-keyword {
+            font-weight: 600;
+            color: var(--silver-100);
+            margin-bottom: 3px;
+            font-size: 13px;
+        }
+        .mission-meta {
+            display: flex;
+            justify-content: space-between;
+            font-size: 11px;
+            font-family: var(--font-mono);
+            color: var(--silver-400);
+        }
+
+        /* Content Area */
+        .main-content {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            overflow-y: auto;
+            background-color: var(--black);
+        }
+
+        /* Top Vector Search Bar */
+        .discovery-bar {
+            padding: 16px 24px;
+            background-color: var(--black-soft);
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .input-group {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+        }
+
+        .search-input {
+            flex: 1;
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            padding: 8px 14px;
+            font-family: var(--font-sans);
+            font-size: 13px;
+            color: var(--silver-100);
+            outline: none;
+            transition: border-color 0.15s;
+        }
+        .search-input:focus {
+            border-color: var(--border-highlight);
+        }
+
+        .limit-select {
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            padding: 8px 10px;
+            font-family: var(--font-mono);
+            font-size: 12px;
+            color: var(--silver-200);
+            outline: none;
+        }
+
+        /* Mission Header Ribbon */
+        .mission-ribbon {
+            padding: 14px 24px;
+            background-color: var(--graphite);
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .ribbon-stats {
+            display: flex;
+            gap: 20px;
+        }
+
+        .stat-item {
+            display: flex;
+            flex-direction: column;
+        }
+        .stat-label {
+            font-size: 10px;
+            font-family: var(--font-mono);
+            color: var(--silver-400);
+            text-transform: uppercase;
+        }
+        .stat-value {
+            font-family: var(--font-mono);
+            font-size: 15px;
+            font-weight: 600;
+            color: var(--silver-100);
+        }
+
+        /* ── Human Command Gate Box ── */
+        .command-gate-banner {
+            margin: 16px 24px 0 24px;
+            padding: 14px 18px;
+            border-radius: 6px;
+            background-color: rgba(223, 117, 109, 0.08);
+            border: 1px solid rgba(223, 117, 109, 0.25);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .gate-info {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .gate-badge {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            font-weight: 700;
+            padding: 4px 8px;
+            border-radius: 4px;
+            background-color: var(--red);
+            color: #fff;
+        }
+
+        .gate-text {
+            font-size: 12px;
+            color: var(--silver-200);
+        }
+
+        /* ── Staging Triage Deck ── */
+        .deck-container {
+            padding: 16px 24px 80px 24px;
+            display: flex;
+            flex-direction: column;
+            gap: 12px;
+        }
+
+        .deck-toolbar {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+
+        .deck-title {
+            font-size: 12px;
+            font-family: var(--font-mono);
+            color: var(--silver-400);
+            text-transform: uppercase;
+            letter-spacing: 1px;
+        }
+
+        .accounts-table {
+            width: 100%;
+            border-collapse: collapse;
+            border: 1px solid var(--border-subtle);
+            background-color: var(--black-soft);
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        .accounts-table th {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            font-weight: 600;
+            color: var(--silver-400);
+            text-transform: uppercase;
+            text-align: left;
+            padding: 10px 14px;
+            background-color: var(--graphite);
+            border-bottom: 1px solid var(--border-subtle);
+        }
+
+        .accounts-table td {
+            padding: 12px 14px;
+            border-bottom: 1px solid var(--border-subtle);
+            vertical-align: middle;
+        }
+
+        .accounts-table tr:hover td {
+            background-color: rgba(255, 255, 255, 0.02);
+        }
+
+        .custom-checkbox {
+            cursor: pointer;
+            width: 16px;
+            height: 16px;
+            accent-color: var(--red);
+        }
+
+        .platform-badge {
+            font-family: var(--font-mono);
+            font-size: 10px;
+            padding: 2px 7px;
+            border-radius: 4px;
+            text-transform: uppercase;
+            font-weight: 600;
+        }
+        .platform-x { background-color: rgba(56, 189, 248, 0.15); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.3); }
+        .platform-telegram { background-color: rgba(34, 158, 217, 0.15); color: #229ed9; border: 1px solid rgba(34, 158, 217, 0.3); }
+        .platform-instagram { background-color: rgba(225, 48, 108, 0.15); color: #e1306c; border: 1px solid rgba(225, 48, 108, 0.3); }
+        .platform-facebook { background-color: rgba(24, 119, 242, 0.15); color: #1877f2; border: 1px solid rgba(24, 119, 242, 0.3); }
+        .platform-reddit { background-color: rgba(255, 69, 0, 0.15); color: #ff4500; border: 1px solid rgba(255, 69, 0, 0.3); }
+
+        .confidence-pill {
+            font-family: var(--font-mono);
+            font-size: 11px;
+            padding: 2px 6px;
+            border-radius: 3px;
+            font-weight: 600;
+        }
+        .conf-tier-a { background-color: rgba(185, 214, 192, 0.15); color: var(--success); }
+        .conf-tier-b { background-color: rgba(245, 193, 138, 0.15); color: var(--warning); }
+        .conf-tier-c { background-color: rgba(243, 170, 164, 0.15); color: var(--danger); }
+
+        .depth-input {
+            width: 54px;
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 3px;
+            color: var(--silver-100);
+            font-family: var(--font-mono);
+            font-size: 12px;
+            padding: 3px 6px;
+            text-align: center;
+        }
+
+        /* ── Floating Fixed Command Bar ── */
+        .floating-command-bar {
+            position: fixed;
+            bottom: 0;
+            left: 280px;
+            right: 0;
+            padding: 14px 24px;
+            background-color: var(--black-soft);
+            border-top: 1px solid var(--border-strong);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            z-index: 100;
+            box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.6);
+        }
+
+        /* Modal Settings & Add Target */
+        .modal-overlay {
+            position: fixed;
+            inset: 0;
+            background-color: rgba(0, 0, 0, 0.75);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+            backdrop-filter: blur(4px);
+        }
+        .modal-overlay.hidden { display: none; }
+
+        .modal-card {
+            width: 580px;
+            background-color: var(--black-soft);
+            border: 1px solid var(--border-strong);
+            border-radius: 8px;
+            box-shadow: var(--shadow-modal);
+            overflow: hidden;
+            display: flex;
+            flex-direction: column;
+        }
+
+        .modal-header {
+            padding: 16px 20px;
+            border-bottom: 1px solid var(--border-subtle);
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+
+        .modal-body {
+            padding: 20px;
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+            max-height: 70vh;
+            overflow-y: auto;
+        }
+
+        .modal-footer {
+            padding: 14px 20px;
+            border-top: 1px solid var(--border-subtle);
+            display: flex;
+            justify-content: flex-end;
+            gap: 10px;
+            background-color: var(--graphite);
+        }
+
+        .form-row {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+        }
+        .form-label {
+            font-size: 11px;
+            font-family: var(--font-mono);
+            color: var(--silver-300);
+            text-transform: uppercase;
+        }
+        .form-input {
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            padding: 8px 12px;
+            color: var(--silver-100);
+            font-family: var(--font-sans);
+            font-size: 13px;
+        }
+        .form-select {
+            background-color: var(--graphite);
+            border: 1px solid var(--border-subtle);
+            border-radius: 4px;
+            padding: 8px 12px;
+            color: var(--silver-100);
+            font-family: var(--font-mono);
+            font-size: 12px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- ── Master Navigation Header ── -->
+    <header class="master-header">
+        <div class="brand-section">
+            <div class="brand-logo">
+                <span>TRINETRA</span>
+                <span class="brand-badge">MASTER v1.0</span>
+            </div>
+            <nav class="cross-nav">
+                <a href="http://127.0.0.1:8500" class="cross-nav-item active">MASTER COORDINATOR</a>
+                <a href="http://127.0.0.1:8000" target="_blank" class="cross-nav-item">NEWS AGGREGATOR (:8000)</a>
+                <a href="http://127.0.0.1:8080" target="_blank" class="cross-nav-item">SCRAPEFLEET (:8080)</a>
+            </nav>
+        </div>
+
+        <div class="header-actions">
+            <div class="service-pill" title="news_aggregator_agent status">
+                <span id="dotNews" class="status-dot"></span>
+                <span>AGGREGATOR</span>
+            </div>
+            <div class="service-pill" title="Osam ScrapeFleet status">
+                <span id="dotOsam" class="status-dot"></span>
+                <span>SCRAPEFLEET</span>
+            </div>
+            <button class="btn" onclick="openSettingsModal()">
+                ⚙️ SETTINGS
+            </button>
+        </div>
+    </header>
+
+    <!-- ── Main Workspace ── -->
+    <div class="master-container">
+        <!-- Missions History Sidebar -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <span class="sidebar-title">Missions Archive</span>
+                <button class="btn" style="padding: 2px 8px; font-size: 10px;" onclick="loadMissions()">↻</button>
+            </div>
+            <div id="missionList" class="mission-list">
+                <!-- Populated dynamically -->
+            </div>
+        </aside>
+
+        <!-- Main Center Workspace -->
+        <main class="main-content">
+            <!-- Stage 1 Discovery Vector -->
+            <div class="discovery-bar">
+                <div class="input-group">
+                    <input type="text" id="keywordInput" class="search-input" placeholder="Enter target keyword, topic, or entity (e.g. 'India Semiconductor Mission', 'AI Safety Bill')..." onkeydown="if(event.key==='Enter') startDiscovery()">
+                    <select id="articleLimit" class="limit-select" title="Article Fetch Limit">
+                        <option value="10">10 Articles</option>
+                        <option value="15" selected>15 Articles</option>
+                        <option value="25">25 Articles</option>
+                        <option value="50">50 Articles</option>
+                    </select>
+                </div>
+                <button id="btnDiscover" class="btn btn-primary" onclick="startDiscovery()">
+                    DISCOVER TARGETS
+                </button>
+            </div>
+
+            <!-- Active Mission Telemetry Ribbon -->
+            <div class="mission-ribbon">
+                <div>
+                    <h2 id="activeKeyword" style="font-size: 16px; font-weight: 600;">No Mission Loaded</h2>
+                    <span id="activeMissionId" style="font-size: 11px; font-family: var(--font-mono); color: var(--silver-400);">Stage a new investigation or select a past mission</span>
+                </div>
+                <div class="ribbon-stats">
+                    <div class="stat-item">
+                        <span class="stat-label">Discovered</span>
+                        <span id="statDiscovered" class="stat-value">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Authorized</span>
+                        <span id="statAuthorized" class="stat-value">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Scraped</span>
+                        <span id="statScraped" class="stat-value">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Posts Captured</span>
+                        <span id="statPosts" class="stat-value">0</span>
+                    </div>
+                    <div class="stat-item">
+                        <span class="stat-label">Comments</span>
+                        <span id="statComments" class="stat-value">0</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Human Command Gate Safety Banner -->
+            <div class="command-gate-banner">
+                <div class="gate-info">
+                    <span class="gate-badge">MANDATORY PAUSE GATE</span>
+                    <span class="gate-text">Even with highest confidence, zero scraping occurs without explicit operator selection and authorization.</span>
+                </div>
+                <div>
+                    <button class="btn" onclick="openAddTargetModal()">+ Add Manual Target</button>
+                </div>
+            </div>
+
+            <!-- Staging Triage Deck -->
+            <div class="deck-container">
+                <div class="deck-toolbar">
+                    <span class="deck-title">Staged Candidate Accounts Manifest</span>
+                    <div style="display: flex; gap: 8px;">
+                        <button class="btn" style="font-size: 11px;" onclick="toggleSelectAll(true)">Select All</button>
+                        <button class="btn" style="font-size: 11px;" onclick="toggleSelectAll(false)">Deselect All</button>
+                    </div>
+                </div>
+
+                <table class="accounts-table">
+                    <thead>
+                        <tr>
+                            <th style="width: 36px;"><input type="checkbox" id="masterCheckbox" onchange="toggleSelectAll(this.checked)"></th>
+                            <th>Target Entity</th>
+                            <th>Platform</th>
+                            <th>Handle / Profile</th>
+                            <th>Confidence</th>
+                            <th>Discovery Evidence</th>
+                            <th>Posts</th>
+                            <th>Comments</th>
+                            <th>Status</th>
+                        </tr>
+                    </thead>
+                    <tbody id="accountsTableBody">
+                        <tr>
+                            <td colspan="9" style="text-align: center; color: var(--silver-500); padding: 40px;">
+                                No candidate accounts staged. Enter a keyword above to trigger news discovery.
+                            </td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            <!-- Floating Command Gate Action Bar -->
+            <div class="floating-command-bar">
+                <div style="display: flex; align-items: center; gap: 14px;">
+                    <span style="font-family: var(--font-mono); font-size: 12px; color: var(--silver-300);">
+                        Selected: <strong id="selectedCount" style="color: var(--silver-100);">0</strong> accounts
+                    </span>
+                    <span id="missionStatusBadge" class="brand-badge">AWAITING AUTHORIZATION</span>
+                </div>
+                <div style="display: flex; gap: 12px;">
+                    <button id="btnAuthorize" class="btn btn-command" onclick="authorizeAndScrape()" disabled>
+                        ⚡ AUTHORIZE &amp; START SCRAPEFLEET
+                    </button>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- ── Settings Modal ── -->
+    <div id="settingsModal" class="modal-overlay hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 style="font-size: 14px; font-weight: 600;">System Configuration Control Center</h3>
+                <button class="btn" onclick="closeSettingsModal()">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <label class="form-label">News Aggregator Service URL</label>
+                    <input type="text" id="cfgNewsUrl" class="form-input">
+                </div>
+                <div class="form-row">
+                    <label class="form-label">Osam ScrapeFleet URL</label>
+                    <input type="text" id="cfgOsamUrl" class="form-input">
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="form-row">
+                        <label class="form-label">Default Post Depth</label>
+                        <input type="number" id="cfgMaxPosts" class="form-input" min="1" max="500">
+                    </div>
+                    <div class="form-row">
+                        <label class="form-label">Default Comment Depth</label>
+                        <input type="number" id="cfgMaxComments" class="form-input" min="0" max="200">
+                    </div>
+                </div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px;">
+                    <div class="form-row">
+                        <label class="form-label">Worker Concurrency</label>
+                        <input type="number" id="cfgConcurrency" class="form-input" min="1" max="10">
+                    </div>
+                    <div class="form-row">
+                        <label class="form-label">Pacing Preset</label>
+                        <select id="cfgPacing" class="form-select">
+                            <option value="stealth">Stealth (Anti-Ban)</option>
+                            <option value="balanced" selected>Balanced</option>
+                            <option value="turbo">Turbo (High-Speed)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <label class="form-label">LLM Provider</label>
+                    <select id="cfgLlmProvider" class="form-select">
+                        <option value="groq">Groq Cloud (Ultra-Fast)</option>
+                        <option value="ollama">Ollama (Local RTX 5050)</option>
+                        <option value="heuristic">Heuristic / Rule-based</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label class="form-label">Groq API Key</label>
+                    <input type="password" id="cfgGroqKey" class="form-input" placeholder="gsk_...">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn" onclick="closeSettingsModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="saveSettings()">Save Configuration</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Add Manual Target Modal ── -->
+    <div id="addTargetModal" class="modal-overlay hidden">
+        <div class="modal-card">
+            <div class="modal-header">
+                <h3 style="font-size: 14px; font-weight: 600;">Inject Manual Target Account</h3>
+                <button class="btn" onclick="closeAddTargetModal()">✕</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <label class="form-label">Entity Name / Organization</label>
+                    <input type="text" id="manEntityName" class="form-input" placeholder="e.g. Ashwini Vaishnaw">
+                </div>
+                <div class="form-row">
+                    <label class="form-label">Platform</label>
+                    <select id="manPlatform" class="form-select">
+                        <option value="x">X (Twitter)</option>
+                        <option value="telegram">Telegram</option>
+                        <option value="instagram">Instagram</option>
+                        <option value="facebook">Facebook</option>
+                        <option value="reddit">Reddit</option>
+                        <option value="youtube">YouTube</option>
+                    </select>
+                </div>
+                <div class="form-row">
+                    <label class="form-label">Handle (without @)</label>
+                    <input type="text" id="manHandle" class="form-input" placeholder="e.g. AshwiniVaishnaw">
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn" onclick="closeAddTargetModal()">Cancel</button>
+                <button class="btn btn-primary" onclick="submitManualTarget()">Inject Target</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ── Client Logic ── -->
+    <script>
+        const API_BASE = window.location.origin;
+        let currentMission = null;
+        let activeWebSocket = null;
+
+        // Health check polling
+        async function checkServices() {
+            try {
+                const res = await fetch(`${API_BASE}/api/master/services`);
+                const data = await res.json();
+                
+                const dotNews = document.getElementById("dotNews");
+                const dotOsam = document.getElementById("dotOsam");
+
+                dotNews.className = "status-dot " + (data.news_aggregator.status === "online" ? "online" : "offline");
+                dotOsam.className = "status-dot " + (data.osam_scrapefleet.status === "online" ? "online" : "offline");
+            } catch (e) {
+                console.error("Health check error:", e);
+            }
+        }
+
+        // Missions List
+        async function loadMissions() {
+            try {
+                const res = await fetch(`${API_BASE}/api/master/missions`);
+                const list = await res.json();
+                const container = document.getElementById("missionList");
+                container.innerHTML = "";
+
+                if (list.length === 0) {
+                    container.innerHTML = `<div style="color: var(--silver-500); font-size: 11px; padding: 12px; text-align: center;">No missions found</div>`;
+                    return;
+                }
+
+                list.forEach(m => {
+                    const card = document.createElement("div");
+                    card.className = "mission-card " + (currentMission && currentMission.mission_id === m.mission_id ? "active" : "");
+                    card.onclick = () => loadMissionDetails(m.mission_id);
+                    card.innerHTML = `
+                        <div class="mission-keyword">${escapeHtml(m.keyword)}</div>
+                        <div class="mission-meta">
+                            <span>${m.status}</span>
+                            <span>${m.authorized_count}/${m.total_accounts} auth</span>
+                        </div>
+                    `;
+                    container.appendChild(card);
+                });
+            } catch (e) {
+                console.error("Error loading missions:", e);
+            }
+        }
+
+        // Load Mission Details
+        async function loadMissionDetails(missionId) {
+            try {
+                const res = await fetch(`${API_BASE}/api/master/missions/${missionId}`);
+                if (!res.ok) return;
+                currentMission = await res.json();
+                renderMissionView();
+                connectWebSocket(missionId);
+                loadMissions();
+            } catch (e) {
+                console.error("Error loading mission:", e);
+            }
+        }
+
+        // Trigger Discovery
+        async function startDiscovery() {
+            const keyword = document.getElementById("keywordInput").value.trim();
+            if (!keyword) {
+                alert("Please enter a keyword or topic.");
+                return;
+            }
+
+            const limit = parseInt(document.getElementById("articleLimit").value);
+            const btn = document.getElementById("btnDiscover");
+            btn.disabled = true;
+            btn.innerText = "DISCOVERING...";
+
+            const activeKw = document.getElementById("activeKeyword");
+            const activeId = document.getElementById("activeMissionId");
+            const oldKw = activeKw.innerText;
+            const oldId = activeId.innerText;
+
+            activeKw.innerText = `Investigating: "${keyword}"...`;
+            activeId.innerText = "Querying news wires, folding duplicates, and resolving social handles across platforms (may take 30-60s)...";
+
+            try {
+                const res = await fetch(`${API_BASE}/api/master/discover`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ keyword, limit })
+                });
+
+                if (!res.ok) {
+                    const err = await res.json();
+                    throw new Error(err.detail || "Discovery failed");
+                }
+
+                currentMission = await res.json();
+                renderMissionView();
+                loadMissions();
+                connectWebSocket(currentMission.mission_id);
+                pollMissionUntilReady(currentMission.mission_id);
+            } catch (e) {
+                activeKw.innerText = oldKw;
+                activeId.innerText = oldId;
+                alert("Discovery notice: " + e.message);
+            } finally {
+                btn.disabled = false;
+                btn.innerText = "DISCOVER TARGETS";
+            }
+        }
+
+        let pollingTimer = null;
+        function pollMissionUntilReady(missionId) {
+            if (pollingTimer) clearInterval(pollingTimer);
+            pollingTimer = setInterval(async () => {
+                try {
+                    const res = await fetch(`${API_BASE}/api/master/missions/${missionId}`);
+                    if (!res.ok) return;
+                    const updated = await res.json();
+                    if (currentMission && currentMission.mission_id === missionId) {
+                        currentMission = updated;
+                        renderMissionView();
+                        if (updated.status !== "DISCOVERING") {
+                            clearInterval(pollingTimer);
+                            pollingTimer = null;
+                            loadMissions();
+                        }
+                    }
+                } catch (e) {
+                    console.debug("Polling error:", e);
+                }
+            }, 2500);
+        }
+
+
+        // Render Staging Triage Deck
+        function renderMissionView() {
+            if (!currentMission) return;
+
+            document.getElementById("activeKeyword").innerText = currentMission.keyword;
+            document.getElementById("activeMissionId").innerText = currentMission.mission_id;
+            document.getElementById("statDiscovered").innerText = currentMission.accounts.length;
+            document.getElementById("statAuthorized").innerText = currentMission.accounts.filter(a => a.authorized_to_scrape).length;
+            document.getElementById("statScraped").innerText = currentMission.accounts.filter(a => a.scrape_status === "completed").length;
+            document.getElementById("statPosts").innerText = currentMission.total_posts_captured || 0;
+            document.getElementById("statComments").innerText = currentMission.total_comments_captured || 0;
+            document.getElementById("missionStatusBadge").innerText = currentMission.status;
+
+            const tbody = document.getElementById("accountsTableBody");
+            tbody.innerHTML = "";
+
+            if (currentMission.accounts.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="9" style="text-align: center; color: var(--silver-500); padding: 40px;">No accounts found for this mission.</td></tr>`;
+                updateSelectionState();
+                return;
+            }
+
+            currentMission.accounts.forEach(acc => {
+                const tr = document.createElement("tr");
+                const isChecked = acc.authorized_to_scrape ? "checked" : "";
+                const confTierClass = "conf-tier-" + (acc.confidence_tier ? acc.confidence_tier.toLowerCase() : "b");
+
+                tr.innerHTML = `
+                    <td>
+                        <input type="checkbox" class="custom-checkbox account-select" data-id="${acc.id}" ${isChecked} onchange="updateSelectionState()">
+                    </td>
+                    <td>
+                        <strong style="color: var(--silver-100);">${escapeHtml(acc.entity_name)}</strong>
+                        <div style="font-size: 10px; color: var(--silver-400);">${acc.entity_type}</div>
+                    </td>
+                    <td>
+                        <span class="platform-badge platform-${acc.platform}">${acc.platform}</span>
+                    </td>
+                    <td>
+                        <a href="${acc.profile_url}" target="_blank" style="color: var(--silver-200); text-decoration: none; font-family: var(--font-mono);">
+                            @${escapeHtml(acc.handle)} ↗
+                        </a>
+                    </td>
+                    <td>
+                        <span class="confidence-pill ${confTierClass}">${acc.confidence_score.toFixed(2)} [${acc.confidence_tier}]</span>
+                    </td>
+                    <td style="font-size: 11px; color: var(--silver-300); max-width: 250px;">
+                        ${escapeHtml(acc.discovery_evidence || "Discovered via OSINT")}
+                    </td>
+                    <td>
+                        <input type="number" class="depth-input" id="posts_${acc.id}" value="${acc.scrape_parameters.max_posts}" min="1" max="500">
+                    </td>
+                    <td>
+                        <input type="number" class="depth-input" id="comm_${acc.id}" value="${acc.scrape_parameters.max_comments}" min="0" max="200">
+                    </td>
+                    <td>
+                        <span class="brand-badge" style="font-size: 10px;">${acc.scrape_status}</span>
+                    </td>
+                `;
+                tbody.appendChild(tr);
+            });
+
+            updateSelectionState();
+        }
+
+        function updateSelectionState() {
+            const checkboxes = document.querySelectorAll(".account-select:checked");
+            const count = checkboxes.length;
+            document.getElementById("selectedCount").innerText = count;
+
+            const btnAuth = document.getElementById("btnAuthorize");
+            btnAuth.disabled = count === 0;
+        }
+
+        function toggleSelectAll(selectAll) {
+            document.querySelectorAll(".account-select").forEach(cb => {
+                cb.checked = selectAll;
+            });
+            updateSelectionState();
+        }
+
+        // Authorize and Trigger Scraping
+        async function authorizeAndScrape() {
+            if (!currentMission) return;
+
+            const selectedCheckboxes = document.querySelectorAll(".account-select:checked");
+            const authorizedIds = Array.from(selectedCheckboxes).map(cb => cb.getAttribute("data-id"));
+
+            if (authorizedIds.length === 0) {
+                alert("Please select at least one account to authorize.");
+                return;
+            }
+
+            if (!confirm(`Are you sure you want to authorize and scrape ${authorizedIds.length} accounts?`)) {
+                return;
+            }
+
+            // Gather overrides
+            const overrides = {};
+            authorizedIds.forEach(id => {
+                const postsInput = document.getElementById(`posts_${id}`);
+                const commInput = document.getElementById(`comm_${id}`);
+                overrides[id] = {
+                    max_posts: postsInput ? parseInt(postsInput.value) : 15,
+                    max_comments: commInput ? parseInt(commInput.value) : 10
+                };
+            });
+
+            try {
+                // 1. Submit Authorization
+                const authRes = await fetch(`${API_BASE}/api/master/missions/${currentMission.mission_id}/authorize`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                        authorized_account_ids: authorizedIds,
+                        overrides: overrides
+                    })
+                });
+                currentMission = await authRes.json();
+
+                // 2. Dispatch fleet scrape
+                await fetch(`${API_BASE}/api/master/missions/${currentMission.mission_id}/execute`, {
+                    method: "POST"
+                });
+
+                document.getElementById("missionStatusBadge").innerText = "SCRAPING";
+                renderMissionView();
+            } catch (e) {
+                alert("Execution error: " + e.message);
+            }
+        }
+
+        // WebSocket Telemetry
+        function connectWebSocket(missionId) {
+            if (activeWebSocket) {
+                activeWebSocket.close();
+            }
+
+            const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+            const wsUrl = `${protocol}//${window.location.host}/ws/master/mission/${missionId}`;
+            activeWebSocket = new WebSocket(wsUrl);
+
+            activeWebSocket.onmessage = (event) => {
+                const data = JSON.parse(event.data);
+                if (data.type === "MANIFEST_UPDATE" && currentMission && currentMission.mission_id === missionId) {
+                    currentMission.status = data.status;
+                    currentMission.accounts = data.accounts;
+                    currentMission.total_posts_captured = data.posts_captured;
+                    currentMission.total_comments_captured = data.comments_captured;
+                    renderMissionView();
+                }
+            };
+        }
+
+        // Settings Modal
+        async function openSettingsModal() {
+            try {
+                const res = await fetch(`${API_BASE}/api/master/config`);
+                const cfg = await res.json();
+
+                document.getElementById("cfgNewsUrl").value = cfg.news_agent_url;
+                document.getElementById("cfgOsamUrl").value = cfg.osam_url;
+                document.getElementById("cfgMaxPosts").value = cfg.default_max_posts;
+                document.getElementById("cfgMaxComments").value = cfg.default_max_comments;
+                document.getElementById("cfgConcurrency").value = cfg.default_concurrency;
+                document.getElementById("cfgPacing").value = cfg.pacing_preset;
+                document.getElementById("cfgLlmProvider").value = cfg.llm_provider;
+                document.getElementById("cfgGroqKey").value = cfg.groq_api_key || "";
+
+                document.getElementById("settingsModal").classList.remove("hidden");
+            } catch (e) {
+                alert("Failed to load settings: " + e.message);
+            }
+        }
+
+        function closeSettingsModal() {
+            document.getElementById("settingsModal").classList.add("hidden");
+        }
+
+        async function saveSettings() {
+            const updates = {
+                news_agent_url: document.getElementById("cfgNewsUrl").value.trim(),
+                osam_url: document.getElementById("cfgOsamUrl").value.trim(),
+                default_max_posts: parseInt(document.getElementById("cfgMaxPosts").value),
+                default_max_comments: parseInt(document.getElementById("cfgMaxComments").value),
+                default_concurrency: parseInt(document.getElementById("cfgConcurrency").value),
+                pacing_preset: document.getElementById("cfgPacing").value,
+                llm_provider: document.getElementById("cfgLlmProvider").value,
+                groq_api_key: document.getElementById("cfgGroqKey").value.trim() || null
+            };
+
+            try {
+                const res = await fetch(`${API_BASE}/api/master/config`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(updates)
+                });
+                if (!res.ok) throw new Error("Failed to save");
+                closeSettingsModal();
+                alert("Configuration successfully saved!");
+            } catch (e) {
+                alert("Error saving settings: " + e.message);
+            }
+        }
+
+        // Add Manual Target Modal
+        function openAddTargetModal() {
+            if (!currentMission) {
+                alert("Please stage or select a mission first.");
+                return;
+            }
+            document.getElementById("addTargetModal").classList.remove("hidden");
+        }
+
+        function closeAddTargetModal() {
+            document.getElementById("addTargetModal").classList.add("hidden");
+        }
+
+        async function submitManualTarget() {
+            const entity_name = document.getElementById("manEntityName").value.trim();
+            const platform = document.getElementById("manPlatform").value;
+            const handle = document.getElementById("manHandle").value.trim();
+
+            if (!entity_name || !handle) {
+                alert("Please provide both an entity name and handle.");
+                return;
+            }
+
+            try {
+                const res = await fetch(`${API_BASE}/api/master/missions/${currentMission.mission_id}/target`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ entity_name, platform, handle })
+                });
+                currentMission = await res.json();
+                closeAddTargetModal();
+                renderMissionView();
+            } catch (e) {
+                alert("Error adding manual target: " + e.message);
+            }
+        }
+
+        function escapeHtml(str) {
+            if (!str) return "";
+            return String(str).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+        }
+
+        // Initialize on load
+        window.addEventListener("DOMContentLoaded", () => {
+            checkServices();
+            loadMissions();
+            setInterval(checkServices, 10000);
+        });
+    </script>
+</body>
+</html>
