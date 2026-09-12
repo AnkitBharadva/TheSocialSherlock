@@ -1,0 +1,17 @@
+# Netscape HTTP Cookie File
+# https://curl.haxx.se/rfc/cookie_spec.html
+# This is a generated file! Do not edit.
+
+.x.com	TRUE	/	TRUE	1804141533	guest_id	v1%3A178858953543035475
+.x.com	TRUE	/	TRUE	1791504490	d_prefs	MjoxLGNvbnNlbnRfdmVyc2lvbjoyLHRleHRfdmVyc2lvbjoxMDAw
+x.com	FALSE	/	FALSE	1804141620	g_state	{"i_l":0,"i_ll":1788589620894,"i_b":"/tb8t1tWyFCh6LyTaKRq8vFWl/a2Bq6T+80yntYgvfs","i_e":{"enable_itp_optimization":24},"i_et":1788589620894}
+x.com	FALSE	/	FALSE	1804426749	__cuid	cf9b2aa9-91c6-4506-bf56-c75465ab17af
+.x.com	TRUE	/	FALSE	1804426749	__cuid	cf9b2aa9-91c6-4506-bf56-c75465ab17af
+.x.com	TRUE	/	TRUE	1804426894	twid	u%3D2084145764725620736
+.x.com	TRUE	/	TRUE	1804141780	auth_token	4afbe84825537e13f993e4ce5c9305fabb9ec644
+.x.com	TRUE	/	TRUE	1804141781	ct0	783c909adfef204da6b10704db7f2546943941c4a116faf0740af1207e803817cd9ce859c86244044ebef6148c825ced2604bebe2a304a242b67cd560a215f4d166eb5baa6fd293aa8652be9264fb824
+x.com	FALSE	/	FALSE	0	lang	en
+.x.com	TRUE	/	TRUE	1804426748	guest_id_marketing	v1%3A178858953543035475
+.x.com	TRUE	/	TRUE	1804426748	guest_id_ads	v1%3A178858953543035475
+.x.com	TRUE	/	TRUE	1804426748	personalization_id	"v1_FooQjuKxYiVEg0JYRgUxfg=="
+.x.com	TRUE	/	TRUE	1788876548	__cf_bm	_M6eptDvYR1Mdm2VptQvRtb1adCufEmjCR0GPxG9XTY-1788874748.1765459-1.0.1.1-LcexzlVxg6nHKFC3owDKTt54L21T3RQlNCdlyRYyY_0dSh8Q5lslsicm41s_nyp.zwgOURlO2H_m4FEjQ3MtrRJlDl76aN8Z8goUGOaoSDm0n9L5qHz2h96Ii1OsAdGf
