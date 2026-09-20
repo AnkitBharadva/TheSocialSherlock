@@ -57,6 +57,8 @@ def generate_person_handles(name: str) -> Dict[str, str]:
     return {
         "x_handle": slug_joined,
         "instagram_handle": slug_joined,
+        "facebook_handle": slug_joined,
+        "reddit_user": slug_underscore or slug_joined,
         "x_handle_alt": slug_underscore,
     }
 

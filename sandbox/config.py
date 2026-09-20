@@ -23,11 +23,11 @@ LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "4096"))
 # ─── PostgreSQL (Central Intelligence Vault) ─────────────────────────────────
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql+asyncpg://trinetra:trinetra_secret@localhost:5436/trinetra_db"
+    "postgresql+asyncpg://trinetra:trinetra_secret@[::1]:5436/trinetra_db"
 )
 DATABASE_URL_SYNC = os.getenv(
     "DATABASE_URL_SYNC",
-    "postgresql://trinetra:trinetra_secret@localhost:5436/trinetra_db"
+    "postgresql://trinetra:trinetra_secret@[::1]:5436/trinetra_db"
 )
 
 # ─── Qdrant Vector Store ─────────────────────────────────────────────────────

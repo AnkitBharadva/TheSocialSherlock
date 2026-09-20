@@ -110,6 +110,14 @@ export const api = {
     const qs = new URLSearchParams(params).toString();
     return fetch(`${API_BASE}/investigate/vault/records?${qs}`).then(handleResponse);
   },
+
+  // Osam Deep Scraping Bridge
+  osamDeepScrape: (data) =>
+    fetch(`${API_BASE}/investigate/osam-deep-scrape`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    }).then(handleResponse),
 };
 
 export function saveAuth(data) {

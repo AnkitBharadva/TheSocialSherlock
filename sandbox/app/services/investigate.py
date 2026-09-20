@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -38,6 +38,17 @@ class InvestigateResponse(BaseModel):
     cache_hit: bool
     message: str
     dossier: Optional[dict] = None
+
+
+class OsamDeepScrapeRequest(BaseModel):
+    investigation_id: Optional[str] = None
+    platform: str = Field(default="instagram", description="instagram | x | reddit | facebook | telegram")
+    target: str = Field(..., description="Target username, handle, or channel")
+    max_posts: int = Field(default=20, ge=1, le=500, description="Number of posts to scrape (minimum 15-20 default)")
+    max_comments: int = Field(default=10, ge=0, le=100, description="Comments per post")
+    year_filter: Optional[int] = Field(default=None, description="Optional year filter e.g. 2024, 2025")
+    month_filter: Optional[int] = Field(default=None, ge=1, le=12, description="Optional month filter (1-12)")
+    download_media: bool = Field(default=True, description="Download post media locally")
 
 
 # ─── Background Investigation Runner ─────────────────────────────────────────
@@ -139,6 +150,37 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                     )
                 )
 
+            # Launch Osam ScrapeFleet bridge for discovered target accounts (15-20 posts)
+            from app.scrapers.social.osam_bridge import osam_bridge
+            osam_tasks = []
+            if target_accounts:
+                x_h = target_accounts.get("x_handle") or target_accounts.get("x")
+                ig_h = target_accounts.get("instagram_handle") or target_accounts.get("instagram")
+                if x_h:
+                    osam_tasks.append(
+                        osam_bridge.scrape_target_profile(
+                            platform="x",
+                            target=x_h,
+                            min_posts=15,
+                            max_posts=20,
+                            max_comments=10,
+                            investigation_id=str(inv.id),
+                            db_session=session,
+                        )
+                    )
+                if ig_h:
+                    osam_tasks.append(
+                        osam_bridge.scrape_target_profile(
+                            platform="instagram",
+                            target=ig_h,
+                            min_posts=15,
+                            max_posts=20,
+                            max_comments=10,
+                            investigation_id=str(inv.id),
+                            db_session=session,
+                        )
+                    )
+
             news_task = news_engine.ingest_for_queries(news_queries, max_per_query=6)
             social_task = social_engine.ingest_social_fleet(
                 subreddits=subreddits,
@@ -155,18 +197,32 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                 social_task,
                 dork_task,
                 *person_profile_tasks,
+                *osam_tasks,
                 return_exceptions=True,
             )
             raw_news = raw_results[0] if not isinstance(raw_results[0], Exception) and raw_results[0] else []
             raw_posts = raw_results[1] if not isinstance(raw_results[1], Exception) and raw_results[1] else []
             dork_artifacts = raw_results[2] if not isinstance(raw_results[2], Exception) and raw_results[2] else []
 
-            # Gather all scraped direct person profile posts
+            # Gather all scraped direct person profile posts from both engines
             direct_person_posts: List[Dict[str, Any]] = []
             if len(raw_results) > 3:
                 for pres in raw_results[3:]:
                     if not isinstance(pres, Exception) and pres:
-                        direct_person_posts.extend(pres)
+                        if isinstance(pres, list):
+                            direct_person_posts.extend(pres)
+                        elif isinstance(pres, dict) and pres.get("success"):
+                            for op in pres.get("posts", []):
+                                direct_person_posts.append({
+                                    "platform": op.get("platform"),
+                                    "post_id": op.get("post_id"),
+                                    "author_handle": op.get("author"),
+                                    "post_url": op.get("url"),
+                                    "posted_at": op.get("posted_at"),
+                                    "content_text": op.get("snippet"),
+                                    "current_metrics": op.get("metrics"),
+                                    "is_target_profile_post": True,
+                                })
 
             from app.services.disambiguator import agentic_osint
 
@@ -564,6 +620,35 @@ async def get_vault_summary(db: AsyncSession = Depends(get_db)):
         "platforms": platforms,
         "investigation_statuses": statuses,
     }
+
+
+@router.post("/osam-deep-scrape")
+async def trigger_osam_deep_scrape(
+    req: OsamDeepScrapeRequest,
+    db: AsyncSession = Depends(get_db)
+):
+    """
+    On-demand deep scraping mission using Osam ScrapeFleet.
+    Persists posts, comments, media, and engagement metrics directly into PostgreSQL.
+    """
+    from app.scrapers.social.osam_bridge import osam_bridge
+    try:
+        res = await osam_bridge.scrape_target_profile(
+            platform=req.platform,
+            target=req.target,
+            min_posts=req.max_posts,
+            max_posts=req.max_posts,
+            max_comments=req.max_comments,
+            year_filter=req.year_filter,
+            month_filter=req.month_filter,
+            download_media=req.download_media,
+            investigation_id=req.investigation_id,
+            db_session=db,
+        )
+        return res
+    except Exception as exc:
+        logger.error(f"Osam deep scrape endpoint error: {exc}")
+        raise HTTPException(status_code=500, detail=str(exc))
 
 
 @router.get("/vault/records")
