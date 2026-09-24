@@ -106,6 +106,12 @@ async def download_file(url: str, dest_path: str, proxy: str = None) -> bool:
                     if response.status_code in (404, 410):
                         logger.error(f"Media not found: {clean_url} (HTTP {response.status_code})")
                         return False
+                    elif response.status_code in (401, 403):
+                        logger.warning(f"Media access denied: {clean_url} (HTTP {response.status_code}) - skipping retries")
+                        return False
+                    elif 400 <= response.status_code < 500:
+                        logger.warning(f"Media client error: {clean_url} (HTTP {response.status_code}) - skipping retries")
+                        return False
                     elif response.status_code not in (200, 206):
                         raise httpx.HTTPStatusError(f"HTTP {response.status_code}", request=response.request, response=response)
                     
@@ -138,6 +144,9 @@ async def download_file(url: str, dest_path: str, proxy: str = None) -> bool:
                     os.remove(temp_path)
                 except Exception:
                     pass
+            if isinstance(e, httpx.HTTPStatusError) and 400 <= e.response.status_code < 500:
+                logger.warning(f"Download for {clean_url} rejected with HTTP {e.response.status_code} - aborting retries.")
+                return False
             if attempt < max_retries:
                 wait_secs = backoff_delays[attempt - 1] if attempt - 1 < len(backoff_delays) else attempt * 3
                 logger.warning(f"Download attempt {attempt}/{max_retries} failed for {dest_path}: {e}. Retrying in {wait_secs}s...")
@@ -197,6 +206,12 @@ def download_file_sync(url: str, dest_path: str, proxy: str = None) -> bool:
                     if response.status_code in (404, 410):
                         logger.error(f"Media not found: {clean_url} (HTTP {response.status_code})")
                         return False
+                    elif response.status_code in (401, 403):
+                        logger.warning(f"Media access denied: {clean_url} (HTTP {response.status_code}) - skipping retries")
+                        return False
+                    elif 400 <= response.status_code < 500:
+                        logger.warning(f"Media client error: {clean_url} (HTTP {response.status_code}) - skipping retries")
+                        return False
                     elif response.status_code not in (200, 206):
                         raise httpx.HTTPStatusError(f"HTTP {response.status_code}", request=response.request, response=response)
                         
@@ -229,6 +244,9 @@ def download_file_sync(url: str, dest_path: str, proxy: str = None) -> bool:
                     os.remove(temp_path)
                 except Exception:
                     pass
+            if isinstance(e, httpx.HTTPStatusError) and 400 <= e.response.status_code < 500:
+                logger.warning(f"Download for {clean_url} rejected with HTTP {e.response.status_code} - aborting retries.")
+                return False
             if attempt < max_retries:
                 import time
                 wait_secs = backoff_delays[attempt - 1] if attempt - 1 < len(backoff_delays) else attempt * 3

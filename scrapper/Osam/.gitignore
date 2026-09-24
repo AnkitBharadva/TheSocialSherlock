@@ -194,6 +194,7 @@ trace.txt
 # HTML, JSON & Media Files
 # ===================================
 *.html
+!gui/static/**/*.html
 *.json
 !requirements.json
 !package.json

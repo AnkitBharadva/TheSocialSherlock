@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
@@ -28,6 +28,8 @@ import uvicorn
 # Path Resolution
 # ──────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent  # social_scraper/
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 DATA_DIR = BASE_DIR / "data"
 COOKIES_DIR = BASE_DIR / "cookies"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -41,7 +43,7 @@ app = FastAPI(title="Social Scraper Dashboard")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8000", "http://127.0.0.1:8000"],
+    allow_origins=["http://localhost:8000", "http://127.0.0.1:8000", "http://localhost:8080", "http://127.0.0.1:8080", "*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -222,28 +224,71 @@ class ScrapeJob:
         self._reader_thread = threading.Thread(target=self._read_output, daemon=True)
         self._reader_thread.start()
 
-    def stop(self):
-        """Terminate the running subprocess tree cleanly across Windows and POSIX."""
-        if self.process:
-            try:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)], capture_output=True)
-                else:
-                    import signal
-                    os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
-            except Exception:
+    def stop(self, graceful_timeout: float = 6.0):
+        """Gracefully request subprocess termination via IPC stop flag, escalating to force kill only if needed."""
+        if not self.process or self.status != "running":
+            return
+
+        self.status = "cancelling"
+        control_dir = DATA_DIR / ".control"
+        control_dir.mkdir(parents=True, exist_ok=True)
+        stop_flag = control_dir / f"{self.job_id}.stop"
+        try:
+            stop_flag.touch(exist_ok=True)
+        except Exception:
+            pass
+
+        self._schedule_broadcast({
+            "type": "stopping",
+            "status": "cancelling",
+            "message": f"Stop requested for mission #{self.job_id}. Draining workers...",
+            "stats": self.stats
+        })
+
+        def _escalate_monitor():
+            start_time = time.time()
+            while time.time() - start_time < graceful_timeout:
+                if self.process.poll() is not None:
+                    break
+                time.sleep(0.3)
+
+            # If process has not exited gracefully within timeout, escalate to kill
+            if self.process.poll() is None:
                 try:
-                    self.process.kill()
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)], capture_output=True)
+                    else:
+                        import signal
+                        os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
                 except Exception:
-                    pass
+                    try:
+                        self.process.kill()
+                    except Exception:
+                        pass
+
+            try:
+                if stop_flag.exists():
+                    stop_flag.unlink()
+            except Exception:
+                pass
+
+            # Release any cookie leases registered to this job ID in SQLite
+            try:
+                from utils.cookie_pool import global_cookie_pool
+                global_cookie_pool.release_by_job(self.job_id)
+            except Exception:
+                pass
+
             self.status = "cancelled"
             self.ended_at = datetime.now().isoformat()
             self._schedule_broadcast({
                 "type": "complete",
                 "status": "cancelled",
-                "message": "Scraping cancelled by user.",
+                "message": f"Mission #{self.job_id} stopped.",
                 "stats": self.stats
             })
+
+        threading.Thread(target=_escalate_monitor, daemon=True).start()
 
     def _read_output(self):
         """Reader thread: captures subprocess stdout line-by-line."""
@@ -496,12 +541,13 @@ async def start_scrape(req: ScrapeRequest):
     if req.max_following > 0:
         cmd.extend(["-flg", str(req.max_following)])
 
+    job_id = str(uuid.uuid4())[:8]
     cmd.extend(["-w", str(min(10, max(1, req.concurrency)))])
+    cmd.extend(["--job-id", job_id])
     cmd.append("--")
     cmd.extend(target_list)
 
     # Create and start independent concurrent job
-    job_id = str(uuid.uuid4())[:8]
     max_target = 999999 if req.all_posts else (req.max_posts * len(target_list))
     
     job = ScrapeJob(
@@ -706,10 +752,192 @@ async def websocket_endpoint(websocket: WebSocket, job_id: str):
         # Keep connection alive
         while True:
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
         pass
     finally:
         job.ws_clients.discard(websocket)
+
+# ── Vault FTS5 Search & OSINT Entity API ───────────────
+
+@app.get("/api/vault/search")
+async def vault_search(
+    q: str = "",
+    platform: Optional[str] = None,
+    target: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0
+):
+    """Executes SQLite FTS5 multi-field search and/or entity filtering across all targets."""
+    try:
+        from utils.search_index import get_vault_index
+        index = get_vault_index(str(DATA_DIR))
+        return index.search(
+            query=q,
+            platform=platform,
+            target=target,
+            entity_type=entity_type,
+            limit=limit,
+            offset=offset
+        )
+    except Exception as e:
+        logger.error(f"Search API error: {e}")
+        return {"total": 0, "limit": limit, "offset": offset, "results": [], "error": str(e)}
+
+
+@app.get("/api/vault/entities/summary")
+async def vault_entities_summary(
+    platform: Optional[str] = None,
+    target: Optional[str] = None
+):
+    """Returns aggregated breakdown of extracted crypto, phone, email, and invite IOCs."""
+    try:
+        from utils.search_index import get_vault_index
+        index = get_vault_index(str(DATA_DIR))
+        return index.get_entity_summary(target=target, platform=platform)
+    except Exception as e:
+        logger.error(f"Entities summary API error: {e}")
+        return []
+
+
+@app.get("/api/checkpoints")
+async def list_checkpoints():
+    """Lists current scraping checkpoints and watermarks."""
+    try:
+        from utils.checkpoint import get_checkpoint_ledger
+        ledger = get_checkpoint_ledger(str(DATA_DIR))
+        conn = ledger._get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM scrape_checkpoints ORDER BY updated_at DESC")
+        return [dict(row) for row in cur.fetchall()]
+    except Exception as e:
+        logger.error(f"Checkpoints API error: {e}")
+        return []
+
+
+# ── OSINT Network Graph Correlation API ───────────────
+
+@app.get("/api/graph/network")
+async def get_network_graph(
+    platform: Optional[str] = None,
+    target: Optional[str] = None,
+    max_nodes: int = 250,
+    include_entities: bool = True
+):
+    """Generates cross-target multi-edge relationship graph formatted for Vis.js canvas."""
+    try:
+        from utils.graph import get_graph_engine
+        engine = get_graph_engine(str(DATA_DIR))
+        return engine.build_graph(
+            platform_filter=platform,
+            target_filter=target,
+            max_nodes=max_nodes,
+            include_entities=include_entities
+        )
+    except Exception as e:
+        logger.error(f"Network graph API error: {e}")
+        return {"nodes": [], "edges": [], "metrics": {}, "bridges": [], "error": str(e)}
+
+
+@app.get("/api/graph/stats")
+async def get_graph_stats():
+    """Returns summarized network correlation metrics across all monitored profiles."""
+    try:
+        from utils.graph import get_graph_engine
+        engine = get_graph_engine(str(DATA_DIR))
+        data = engine.build_graph(max_nodes=100, include_entities=True)
+        return data.get("metrics", {})
+    except Exception as e:
+        logger.error(f"Graph stats API error: {e}")
+        return {}
+
+
+# ── Intelligence & Forensic Export Endpoints ──────────
+
+@app.get("/api/export/pdf")
+async def export_target_pdf(platform: str, target: str, format: str = "pdf"):
+    """
+    Generates and downloads publication-grade Executive Intelligence Dossier for a target.
+    Supports format='pdf' (binary PDF) or format='html' (print-ready preview).
+    """
+    clean_platform = Path(platform.lower().strip()).name
+    clean_target = Path(target.strip()).name
+    target_dir = DATA_DIR / clean_platform / clean_target
+    if not target_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Target '{clean_target}' not found on platform '{clean_platform}'")
+
+    from utils.pdf_report import build_dossier_data, render_html_dossier, generate_target_pdf
+
+    if format.lower() == "html":
+        dossier_data = build_dossier_data(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        html_content = render_html_dossier(dossier_data)
+        return HTMLResponse(content=html_content)
+
+    try:
+        pdf_bytes = await generate_target_pdf(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{clean_platform}_{clean_target}_dossier.pdf"'
+            }
+        )
+    except Exception as e:
+        logger.error(f"PDF generation error for {clean_platform}/{clean_target}: {e}")
+        # Fallback to HTML preview if Chromium fails
+        dossier_data = build_dossier_data(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        html_content = render_html_dossier(dossier_data)
+        return HTMLResponse(content=html_content)
+
+
+@app.get("/api/export/graph/{export_format}")
+async def export_graph(export_format: str, platform: Optional[str] = None):
+    """
+    Exports cross-target relationship graph in standard forensic formats:
+    - maltego: Maltego Entity-Link CSV
+    - gephi_nodes: Gephi Nodes CSV
+    - gephi_edges: Gephi Edges CSV
+    - gexf: Standard Gephi GEXF 1.2 XML
+    """
+    fmt = export_format.lower().strip()
+    try:
+        if fmt == "maltego":
+            from utils.graph_exporters import export_maltego_csv
+            csv_data = export_maltego_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="maltego_osint_graph.csv"'}
+            )
+        elif fmt == "gephi_nodes":
+            from utils.graph_exporters import export_gephi_nodes_csv
+            csv_data = export_gephi_nodes_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="gephi_nodes.csv"'}
+            )
+        elif fmt == "gephi_edges":
+            from utils.graph_exporters import export_gephi_edges_csv
+            csv_data = export_gephi_edges_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="gephi_edges.csv"'}
+            )
+        elif fmt in ("gexf", "gephi"):
+            from utils.graph_exporters import export_gexf_xml
+            xml_data = export_gexf_xml(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=xml_data,
+                media_type="application/xml",
+                headers={"Content-Disposition": 'attachment; filename="osint_network_graph.gexf"'}
+            )
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported format '{fmt}'. Supported: maltego, gephi_nodes, gephi_edges, gexf")
+    except Exception as e:
+        logger.error(f"Graph export error for format '{fmt}': {e}")
+        raise HTTPException(status_code=500, detail=f"Graph export failed: {str(e)}")
 
 
 # ── Data Browser ──────────────────────────────────────
@@ -721,7 +949,7 @@ async def list_platforms():
         return []
     return [
         d.name for d in sorted(DATA_DIR.iterdir())
-        if d.is_dir() and d.name not in ("__pycache__",)
+        if d.is_dir() and not d.name.startswith((".", "_"))
     ]
 
 
@@ -735,7 +963,68 @@ def _count_target_posts(target_dir: Path) -> int:
                 return len(data) if isinstance(data, list) else 0
         except Exception:
             pass
-    return sum(1 for p in target_dir.iterdir() if p.is_dir() and p.name not in ("media", "comment_media"))
+    NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+    return sum(1 for p in target_dir.iterdir() if p.is_dir() and p.name.lower() not in NON_POST_DIRS)
+
+
+def _read_posts_sync(target_dir: Path, limit: int = 1000) -> list:
+    posts = []
+    posts_json = target_dir / "posts.json"
+
+    # 1. Monolithic posts.json (used by older legacy dumps)
+    if posts_json.exists():
+        try:
+            with open(posts_json, "r", encoding="utf-8") as f:
+                posts_data = json.load(f)
+            if isinstance(posts_data, list):
+                for p in posts_data[:limit]:
+                    post_id = str(p.get("post_id", ""))
+                    eng = p.get("engagement", {}) or {}
+                    media_list = p.get("media", []) or []
+                    posts.append({
+                        "post_id": post_id,
+                        "caption": (p.get("caption") or "")[:200],
+                        "posted_at": p.get("posted_at", ""),
+                        "post_type": p.get("post_type", ""),
+                        "post_url": p.get("post_url", ""),
+                        "like_count": eng.get("like_count", 0),
+                        "comment_count": eng.get("comment_count", 0),
+                        "share_count": eng.get("share_count", 0) or 0,
+                        "media_count": len(media_list)
+                    })
+                return posts
+        except Exception:
+            pass
+
+    # 2. Level 3 isolated directories
+    NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+    count = 0
+    for d in sorted(target_dir.iterdir(), reverse=True):
+        if d.is_dir() and d.name.lower() not in NON_POST_DIRS:
+            details_file = d / "post_details.json"
+            if details_file.exists():
+                post_info = {"post_id": d.name}
+                try:
+                    with open(details_file, "r", encoding="utf-8") as f:
+                        details = json.load(f)
+                    post_info["caption"] = (details.get("caption") or "")[:200]
+                    post_info["posted_at"] = details.get("posted_at", "")
+                    post_info["post_type"] = details.get("post_type", "")
+                    post_info["post_url"] = details.get("post_url", "")
+                    eng = details.get("engagement", {}) or {}
+                    post_info["like_count"] = eng.get("like_count", 0)
+                    post_info["comment_count"] = eng.get("comment_count", 0)
+                    post_info["share_count"] = eng.get("share_count", 0) or 0
+                    media_list = details.get("media", []) or []
+                    post_info["media_count"] = len(media_list)
+                    posts.append(post_info)
+                    count += 1
+                    if count >= limit:
+                        break
+                except Exception:
+                    pass
+
+    return posts
 
 
 @app.get("/api/data/{platform}")
@@ -796,7 +1085,7 @@ async def get_profile(platform: str, target: str):
 
 
 @app.get("/api/data/{platform}/{target:path}/posts")
-async def list_posts(platform: str, target: str, limit: int = 150):
+async def list_posts(platform: str, target: str, limit: int = 1000):
     """List all post directories or posts.json array for a target with basic metadata."""
     try:
         target_dir = (DATA_DIR / platform / target).resolve()
@@ -810,62 +1099,7 @@ async def list_posts(platform: str, target: str, limit: int = 150):
     if not target_dir.exists():
         raise HTTPException(status_code=404, detail="Target not found")
 
-    posts = []
-    posts_json = target_dir / "posts.json"
-
-    # 1. Monolithic posts.json (used by X and Facebook)
-    if posts_json.exists():
-        try:
-            with open(posts_json, "r", encoding="utf-8") as f:
-                posts_data = json.load(f)
-            if isinstance(posts_data, list):
-                for p in posts_data[:limit]:
-                    post_id = str(p.get("post_id", ""))
-                    eng = p.get("engagement", {}) or {}
-                    media_list = p.get("media", []) or []
-                    posts.append({
-                        "post_id": post_id,
-                        "caption": (p.get("caption") or "")[:200],
-                        "posted_at": p.get("posted_at", ""),
-                        "post_type": p.get("post_type", ""),
-                        "post_url": p.get("post_url", ""),
-                        "like_count": eng.get("like_count", 0),
-                        "comment_count": eng.get("comment_count", 0),
-                        "share_count": eng.get("share_count", 0) or 0,
-                        "media_count": len(media_list)
-                    })
-                return posts
-        except Exception:
-            pass
-
-    # 2. Level 3 isolated directories (used by Instagram, Reddit, Telegram)
-    count = 0
-    for d in sorted(target_dir.iterdir(), reverse=True):
-        if d.is_dir() and d.name not in ("media", "comment_media"):
-            post_info = {"post_id": d.name}
-            details_file = d / "post_details.json"
-            if details_file.exists():
-                try:
-                    with open(details_file, "r", encoding="utf-8") as f:
-                        details = json.load(f)
-                    post_info["caption"] = (details.get("caption") or "")[:200]
-                    post_info["posted_at"] = details.get("posted_at", "")
-                    post_info["post_type"] = details.get("post_type", "")
-                    post_info["post_url"] = details.get("post_url", "")
-                    eng = details.get("engagement", {}) or {}
-                    post_info["like_count"] = eng.get("like_count", 0)
-                    post_info["comment_count"] = eng.get("comment_count", 0)
-                    post_info["share_count"] = eng.get("share_count", 0) or 0
-                    media_list = details.get("media", []) or []
-                    post_info["media_count"] = len(media_list)
-                except Exception:
-                    pass
-            posts.append(post_info)
-            count += 1
-            if count >= limit:
-                break
-
-    return posts
+    return await asyncio.to_thread(_read_posts_sync, target_dir, limit)
 
 
 @app.get("/api/data/{platform}/{target:path}/post/{post_id}")
@@ -964,6 +1198,86 @@ async def get_post_details(platform: str, target: str, post_id: str):
         result["document_files"] = []
 
     return result
+
+
+@app.get("/api/data/{platform}/{target:path}/export")
+async def export_target_dossier(platform: str, target: str):
+    """Generate consolidated JSON dossier for target archive."""
+    try:
+        target_dir = (DATA_DIR / platform / target).resolve()
+        if not target_dir.is_relative_to(DATA_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Access denied")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid target path")
+
+    if not target_dir.exists():
+        raise HTTPException(status_code=404, detail="Target not found")
+
+    def _build_export():
+        dossier = {
+            "platform": platform,
+            "target": target,
+            "exported_at": datetime.now().isoformat(),
+            "profile": None,
+            "posts": [],
+            "stories": [],
+            "network": {}
+        }
+        prof_file = target_dir / "profile.json"
+        if prof_file.exists():
+            try:
+                with open(prof_file, "r", encoding="utf-8") as f:
+                    dossier["profile"] = json.load(f)
+            except Exception:
+                pass
+
+        posts_json = target_dir / "posts.json"
+        if posts_json.exists():
+            try:
+                with open(posts_json, "r", encoding="utf-8") as f:
+                    dossier["posts"] = json.load(f)
+            except Exception:
+                pass
+        else:
+            NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+            for d in sorted(target_dir.iterdir(), reverse=True):
+                if d.is_dir() and d.name.lower() not in NON_POST_DIRS:
+                    det_file = d / "post_details.json"
+                    comm_file = d / "comments.json"
+                    p_data = {"post_id": d.name}
+                    if det_file.exists():
+                        try:
+                            with open(det_file, "r", encoding="utf-8") as f:
+                                p_data.update(json.load(f))
+                        except Exception:
+                            pass
+                    if comm_file.exists():
+                        try:
+                            with open(comm_file, "r", encoding="utf-8") as f:
+                                p_data["comments"] = json.load(f)
+                        except Exception:
+                            pass
+                    dossier["posts"].append(p_data)
+
+        stories_file = target_dir / "stories" / "stories.json"
+        if stories_file.exists():
+            try:
+                with open(stories_file, "r", encoding="utf-8") as f:
+                    dossier["stories"] = json.load(f)
+            except Exception:
+                pass
+
+        return dossier
+
+    data = await asyncio.to_thread(_build_export)
+    from fastapi.responses import JSONResponse
+    clean_fn = target.replace("/", "_")
+    return JSONResponse(
+        content=data,
+        headers={"Content-Disposition": f'attachment; filename="{platform}_{clean_fn}_dossier.json"'}
+    )
 
 
 @app.get("/api/data/{platform}/{target:path}/stories")
@@ -1306,6 +1620,31 @@ class AutoSyncManager:
                     "stats": self.stats
                 })
 
+                # 5.3 Sentinel Watchlist: Check for high-risk IOCs on newly scraped items
+                if summary.get("new_posts_total", 0) > 0:
+                    try:
+                        import sqlite3
+                        db_p = DATA_DIR / "vault_index.db"
+                        if db_p.exists():
+                            conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
+                            cur = conn.cursor()
+                            cur.execute("""
+                                SELECT platform, target, entity_type, entity_value, post_id
+                                FROM vault_entities
+                                ORDER BY id DESC LIMIT 5
+                            """)
+                            for r_plat, r_tgt, r_etype, r_eval, r_pid in cur.fetchall():
+                                if "crypto" in r_etype or "phone" in r_etype:
+                                    self.broadcast_sync({
+                                        "type": "sentinel_alert",
+                                        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                        "level": "WARNING",
+                                        "message": f"🚨 Sentinel Watchlist Alert: High-risk {r_etype.upper()} detected on @{r_tgt} ({r_plat.upper()})! Value: {r_eval}"
+                                    })
+                            conn.close()
+                    except Exception as ex:
+                        logger.debug(f"Sentinel alert trigger check error: {ex}")
+
                 manifest = load_target_manifest(base_output_dir=str(DATA_DIR), default_interval_sec=sec_interval)
                 now_dt = datetime.now(timezone.utc)
                 min_wait = sec_interval
@@ -1560,10 +1899,52 @@ async def websocket_auto_sync(websocket: WebSocket):
             await websocket.send_json(log)
         while True:
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
         pass
     finally:
         auto_sync_mgr.ws_clients.discard(websocket)
+
+
+# ── Telemetry & Reliability Endpoints ─────────────────
+
+@app.get("/api/telemetry/stats")
+def get_telemetry_stats(platform: Optional[str] = None, hours: int = 24):
+    """Query aggregate scraping reliability statistics."""
+    safe_hours = max(1, min(int(hours or 24), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.query_stats(platform=platform, hours=safe_hours)
+
+
+@app.get("/api/telemetry/recent")
+def get_recent_telemetry(platform: Optional[str] = None, limit: int = 50):
+    """Query recent scrape telemetry attempts for inspection."""
+    safe_limit = max(1, min(int(limit or 50), 500))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.get_recent_attempts(limit=safe_limit, platform=platform)
+
+
+@app.get("/api/telemetry/missing-fields")
+def get_telemetry_missing_fields(platform: str, content_type: str = "post", hours: int = 168):
+    """Analyze missing field frequencies for early schema drift warning."""
+    safe_hours = max(1, min(int(hours or 168), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.get_field_missing_rates(platform=platform, content_type=content_type, hours=safe_hours)
+
+
+@app.get("/api/telemetry/sentry-rate")
+def get_sentry_rate(hours: int = 1):
+    """Query recent LLM sentry escalation rate."""
+    safe_hours = max(1, min(int(hours or 1), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return {"sentry_invocation_rate": db.get_sentry_invocation_rate(hours=safe_hours)}
 
 
 # ── Static Files (must be last) ──────────────────────

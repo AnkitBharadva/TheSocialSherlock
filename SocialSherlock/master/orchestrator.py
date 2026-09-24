@@ -329,7 +329,9 @@ class MasterOrchestrator:
                     download_media=target.scrape_parameters.download_media,
                     concurrency=target.scrape_parameters.workers,
                     pacing=target.scrape_parameters.pacing,
-                    proxy=target.scrape_parameters.proxy_url
+                    proxy=target.scrape_parameters.proxy_url,
+                    scrape_stories=target.scrape_parameters.scrape_stories,
+                    scrape_highlights=target.scrape_parameters.scrape_highlights
                 )
                 job_id = res.get("job_id")
                 target.job_id = job_id

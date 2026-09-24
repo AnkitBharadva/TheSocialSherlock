@@ -3,7 +3,7 @@ import re
 import json
 import csv
 import uuid
-from typing import List
+from typing import List, Any, Optional
 from models.profile import UserProfile
 from models.post import Post
 from models.comment import Comment
@@ -28,6 +28,12 @@ def sanitize_path_segment(name: str) -> str:
     if base_upper in WINDOWS_RESERVED_NAMES:
         clean = f"_{clean}"
     return clean or "unnamed"
+
+def sanitize_csv_cell(val: Any) -> Any:
+    """Sanitize cell value to prevent CSV Formula Injection (CWE-1236) in spreadsheet tools."""
+    if isinstance(val, str) and val.startswith(("=", "+", "-", "@", "\t", "\r")):
+        return f"'{val}"
+    return val
 
 def safe_target_dir(base_output_dir: str, platform: str, username: str) -> str:
     """Safely build target directory path, preventing traversal out of base_output_dir."""
@@ -123,17 +129,17 @@ def save_posts_csv(platform: str, username: str, posts: List[Post], base_output_
                     "post_id": p_dict.get("post_id"),
                     "post_url": p_dict.get("post_url"),
                     "post_type": p_dict.get("post_type"),
-                    "caption": p_dict.get("caption"),
-                    "lang": p_dict.get("lang"),
-                    "source": p_dict.get("source"),
+                    "caption": sanitize_csv_cell(p_dict.get("caption")),
+                    "lang": sanitize_csv_cell(p_dict.get("lang")),
+                    "source": sanitize_csv_cell(p_dict.get("source")),
                     "is_quote_status": p_dict.get("is_quote_status", False),
                     "is_repost": p_dict.get("is_repost", False),
                     "original_post_url": p_dict.get("original_post_url"),
                     "is_reply": p_dict.get("is_reply", False),
                     "conversation_id": p_dict.get("conversation_id"),
                     "possibly_sensitive": p_dict.get("possibly_sensitive", False),
-                    "hashtags": ",".join(p_dict.get("hashtags") or []),
-                    "mentions": ",".join(p_dict.get("mentions") or []),
+                    "hashtags": sanitize_csv_cell(",".join(p_dict.get("hashtags") or [])),
+                    "mentions": sanitize_csv_cell(",".join(p_dict.get("mentions") or [])),
                     "posted_at": p_dict.get("posted_at"),
                     "like_count": eng.get("like_count", 0),
                     "comment_count": eng.get("comment_count", 0),
@@ -180,17 +186,17 @@ def save_comments_csv(platform: str, username: str, posts: List[Post], base_outp
                     row = {
                         "post_id": post.post_id,
                         "comment_id": c_dict.get("comment_id"),
-                        "username": c_dict.get("username"),
+                        "username": sanitize_csv_cell(c_dict.get("username")),
                         "user_id": c_dict.get("user_id", "0"),
                         "is_verified": c_dict.get("is_verified", False),
                         "is_author": c_dict.get("is_author", False),
-                        "text": c_dict.get("text"),
+                        "text": sanitize_csv_cell(c_dict.get("text")),
                         "posted_at": c_dict.get("posted_at"),
                         "like_count": c_dict.get("like_count", 0),
                         "reply_count": c_dict.get("reply_count", 0),
                         "is_reply": False,
                         "parent_comment_id": None,
-                        "mentions": ",".join(c_dict.get("mentions") or []),
+                        "mentions": sanitize_csv_cell(",".join(c_dict.get("mentions") or [])),
                         "media_url": c_dict.get("media_url"),
                         "media_local_path": c_dict.get("media_local_path"),
                         "gif_url": c_dict.get("gif_url"),
@@ -204,17 +210,17 @@ def save_comments_csv(platform: str, username: str, posts: List[Post], base_outp
                         r_row = {
                             "post_id": post.post_id,
                             "comment_id": r_dict.get("reply_id"),
-                            "username": r_dict.get("username"),
+                            "username": sanitize_csv_cell(r_dict.get("username")),
                             "user_id": r_dict.get("user_id", "0"),
                             "is_verified": r_dict.get("is_verified", False),
                             "is_author": False,
-                            "text": r_dict.get("text"),
+                            "text": sanitize_csv_cell(r_dict.get("text")),
                             "posted_at": r_dict.get("posted_at"),
                             "like_count": r_dict.get("like_count", 0),
                             "reply_count": 0,
                             "is_reply": True,
                             "parent_comment_id": c_dict.get("comment_id"),
-                            "mentions": r_dict.get("replied_to_user") or "",
+                            "mentions": sanitize_csv_cell(r_dict.get("replied_to_user") or ""),
                             "media_url": r_dict.get("media_url"),
                             "media_local_path": r_dict.get("media_local_path"),
                             "gif_url": r_dict.get("gif_url"),
@@ -246,6 +252,15 @@ def save_post_isolated(platform: str, username: str, post: Post, base_output_dir
     _atomic_write_text(details_path, json.dumps(post_dict, indent=2, ensure_ascii=False))
     _atomic_write_text(comments_path, json.dumps(comments_list, indent=2, ensure_ascii=False))
         
+    # Asynchronously / non-blockingly index into Vault FTS5 search index
+    try:
+        from utils.search_index import get_vault_index
+        index_dict = dict(post_dict)
+        index_dict["comments"] = comments_list
+        get_vault_index(base_output_dir).index_post(platform, username, index_dict)
+    except Exception:
+        pass
+
     return post_dir
 
 def is_post_scraped(platform: str, username: str, post_id_or_shortcode: str, base_output_dir: str) -> bool:
@@ -255,7 +270,17 @@ def is_post_scraped(platform: str, username: str, post_id_or_shortcode: str, bas
         post_id_clean = sanitize_path_segment(str(post_id_or_shortcode))
         post_dir = os.path.join(target_dir, post_id_clean)
         details_path = os.path.join(post_dir, "post_details.json")
-        return os.path.exists(details_path) and os.path.getsize(details_path) > 0
+        if os.path.exists(details_path) and os.path.getsize(details_path) > 0:
+            return True
+
+        # Check monolithic posts.json (used by X and Facebook)
+        posts_json = os.path.join(target_dir, "posts.json")
+        if os.path.exists(posts_json) and os.path.getsize(posts_json) > 0:
+            with open(posts_json, "r", encoding="utf-8") as f:
+                data = json.load(f)
+                if isinstance(data, list):
+                    return any(str(p.get("post_id")) == str(post_id_clean) for p in data if isinstance(p, dict))
+        return False
     except Exception:
         return False
 
@@ -304,3 +329,26 @@ def save_likers_json(platform: str, username: str, post_id: str, likers: list, b
     items_dict = [item.to_dict() if hasattr(item, "to_dict") else item for item in likers]
     _atomic_write_text(file_path, json.dumps(items_dict, indent=2, ensure_ascii=False))
     return file_path
+
+def save_stories_json(platform: str, username: str, stories: list, base_output_dir: str) -> str:
+    """Save active 24h stories to data/<platform>/<username>/stories/stories.json"""
+    target_dir = safe_target_dir(base_output_dir, platform, username)
+    stories_dir = os.path.join(target_dir, "stories")
+    ensure_dir(stories_dir)
+    file_path = os.path.join(stories_dir, "stories.json")
+    
+    items_dict = [item.to_dict() if hasattr(item, "to_dict") else item for item in stories]
+    _atomic_write_text(file_path, json.dumps(items_dict, indent=2, ensure_ascii=False))
+    return file_path
+
+def save_highlights_json(platform: str, username: str, highlights: list, base_output_dir: str) -> str:
+    """Save curated story highlight albums to data/<platform>/<username>/highlights/highlights.json"""
+    target_dir = safe_target_dir(base_output_dir, platform, username)
+    highlights_dir = os.path.join(target_dir, "highlights")
+    ensure_dir(highlights_dir)
+    file_path = os.path.join(highlights_dir, "highlights.json")
+    
+    items_dict = [item.to_dict() if hasattr(item, "to_dict") else item for item in highlights]
+    _atomic_write_text(file_path, json.dumps(items_dict, indent=2, ensure_ascii=False))
+    return file_path
+

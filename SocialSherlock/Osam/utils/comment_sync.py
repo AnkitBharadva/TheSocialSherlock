@@ -48,6 +48,8 @@ def get_active_posts_for_target(
                     if posted_at:
                         try:
                             p_dt = datetime.fromisoformat(str(posted_at).replace("Z", "+00:00"))
+                            if p_dt.tzinfo is None:
+                                p_dt = p_dt.replace(tzinfo=timezone.utc)
                             if p_dt >= cutoff_dt:
                                 is_active = True
                         except Exception:
@@ -88,7 +90,9 @@ def get_active_posts_for_target(
                             posted_at = p.get("posted_at")
                             if p_id and posted_at:
                                 try:
-                                    p_dt = datetime.fromisoformat(posted_at.replace("Z", "+00:00"))
+                                    p_dt = datetime.fromisoformat(str(posted_at).replace("Z", "+00:00"))
+                                    if p_dt.tzinfo is None:
+                                        p_dt = p_dt.replace(tzinfo=timezone.utc)
                                     if p_dt >= cutoff_dt:
                                         post_url = p.get("post_url") or ""
                                         shortcode = p_id

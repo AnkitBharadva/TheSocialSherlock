@@ -1893,47 +1893,117 @@ class FacebookScraper(BaseScraper):
                 p.wait_for_timeout(2000)
                 res_items = self.scrape_followers(target, page=p, max_followers=max_followers)
             try:
+                target_clean = target.strip().rstrip("/")
+                f_url = f"https://www.facebook.com/{target_clean}/followers" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=followers"
                 with DynamicSession(**kwargs) as session:
-                    session.fetch(f"https://www.facebook.com/{target}/followers", page_action=action)
+                    session.fetch(f_url, page_action=action)
             except Exception as e:
                 self.logger.warning(f"Session error scraping Facebook followers for {target}: {e}")
             return res_items
 
         self.logger.info(f"Scraping up to {max_followers} followers for Facebook target: {target}...")
-        followers_url = f"https://www.facebook.com/{target}/followers"
+        target_clean = target.strip().rstrip("/")
+        followers_url = f"https://www.facebook.com/{target_clean}/followers" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=followers"
         followers_list: List[UserNetworkItem] = []
         try:
             page.goto(followers_url, wait_until="domcontentloaded", timeout=15000)
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(2500)
             
-            # Scroll to load followers cards
             js_extract = """
-            (maxLimit) => {
+            (args) => {
+                const maxLimit = args.maxLimit;
+                const targetName = (args.target || "").toLowerCase();
                 const results = [];
-                const cards = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"], a[role="link"][tabindex="0"]');
-                cards.forEach(card => {
+                const reservedHandles = new Set([
+                    'profile.php', 'friends', 'followers', 'following', 'about', 'photos',
+                    'videos', 'groups', 'pages', 'watch', 'reel', 'reels', 'events',
+                    'marketplace', 'gaming', 'stories', 'settings', 'messages', 'help',
+                    'notifications', 'bookmarks', 'login', 'recover', 'checkpoint', 'policies',
+                    'allactivity', 'privacy', 'ad_preferences', 'home.php'
+                ]);
+
+                const candidateLinks = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"] a[role="link"], div[role="main"] a[role="link"]');
+                candidateLinks.forEach(linkEl => {
                     if (results.length >= maxLimit) return;
-                    const link = card.getAttribute('href') || "";
-                    const name = card.textContent?.trim() || "";
-                    const img = card.querySelector('img')?.getAttribute('src') || "";
-                    if (link && name && name.length > 2 && !name.includes("Facebook") && !results.some(r => r.name === name)) {
+                    const href = linkEl.getAttribute('href') || "";
+                    if (!href) return;
+
+                    let username = "";
+                    let userId = "";
+
+                    // Case 1: profile.php?id=12345678
+                    const idMatch = href.match(/profile\\.php\\?id=(\\d+)/i) || href.match(/[?&]id=(\\d+)/i);
+                    if (idMatch && idMatch[1]) {
+                        userId = idMatch[1];
+                        username = idMatch[1];
+                    } else {
+                        // Case 2: vanity handle
+                        try {
+                            let clean = href.replace(/^https?:\\/\\/(www\\.|m\\.)?facebook\\.com\\/?/i, '');
+                            clean = clean.split('?')[0].split('#')[0].replace(/^\\/+|\\/+$/g, '');
+                            const firstPart = clean.split('/')[0];
+                            if (firstPart && !reservedHandles.has(firstPart.toLowerCase()) && firstPart.toLowerCase() !== targetName) {
+                                username = firstPart;
+                                userId = firstPart;
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (!username) return;
+
+                    // Extract full name
+                    let name = linkEl.textContent?.trim() || "";
+                    const card = linkEl.closest('div[role="listitem"]') || linkEl.closest('div.x1rg5ohu') || linkEl.parentElement;
+                    if ((!name || name.length < 2 || name.includes("Facebook")) && card) {
+                        const headingOrSpan = card.querySelector('span[dir="auto"], strong, h3, h4');
+                        if (headingOrSpan) {
+                            name = headingOrSpan.textContent?.trim() || "";
+                        }
+                    }
+
+                    if (name && /^(Follow|Following|Add Friend|Remove|Message|Mutual friends|\\d+\\s+mutual|Friends)$/i.test(name)) {
+                        name = username;
+                    }
+
+                    // Extract avatar
+                    let pfp = "";
+                    const imgEl = linkEl.querySelector('img') || card?.querySelector('img');
+                    if (imgEl) {
+                        pfp = imgEl.getAttribute('src') || "";
+                    }
+
+                    if (!results.some(r => r.username.toLowerCase() === username.toLowerCase())) {
                         results.push({
-                            username: link.split('?')[0].replace('https://www.facebook.com/', '').replace('/', ''),
-                            fullName: name,
-                            pfp: img
+                            username: username,
+                            userId: userId || username,
+                            fullName: name || username,
+                            pfp: pfp
                         });
                     }
                 });
                 return results;
             }
             """
-            raw_items = page.evaluate(js_extract, max_followers) or []
-            self.logger.info(f"Found {len(raw_items)} follower profiles for {target}")
-            for u in raw_items:
+            
+            raw_items_dict = {}
+            scroll_rounds = max(2, min(12, (max_followers + 7) // 8))
+            for r in range(scroll_rounds):
+                batch = page.evaluate(js_extract, {"maxLimit": max_followers, "target": target_clean}) or []
+                for item in batch:
+                    u_key = item.get("username", "").strip().lower()
+                    if u_key and u_key not in raw_items_dict:
+                        raw_items_dict[u_key] = item
+                if len(raw_items_dict) >= max_followers:
+                    break
+                page.evaluate("window.scrollBy(0, 1500)")
+                page.wait_for_timeout(1200)
+
+            self.logger.info(f"Found {len(raw_items_dict)} follower profiles for {target}")
+            for u in list(raw_items_dict.values())[:max_followers]:
                 followers_list.append(UserNetworkItem(
-                    user_id=u.get("username", "0"),
-                    username=u.get("username", ""),
-                    full_name=u.get("fullName"),
+                    user_id=str(u.get("userId") or u.get("username")),
+                    username=str(u.get("username")),
+                    full_name=u.get("fullName") or u.get("username"),
                     profile_pic_url=u.get("pfp"),
                     relationship_type="follower",
                     scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
@@ -1954,46 +2024,117 @@ class FacebookScraper(BaseScraper):
                 p.wait_for_timeout(2000)
                 res_items = self.scrape_following(target, page=p, max_following=max_following)
             try:
+                target_clean = target.strip().rstrip("/")
+                f_url = f"https://www.facebook.com/{target_clean}/following" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=following"
                 with DynamicSession(**kwargs) as session:
-                    session.fetch(f"https://www.facebook.com/{target}/following", page_action=action)
+                    session.fetch(f_url, page_action=action)
             except Exception as e:
                 self.logger.warning(f"Session error scraping Facebook following for {target}: {e}")
             return res_items
 
         self.logger.info(f"Scraping up to {max_following} following/friends for Facebook target: {target}...")
-        following_url = f"https://www.facebook.com/{target}/following"
+        target_clean = target.strip().rstrip("/")
+        following_url = f"https://www.facebook.com/{target_clean}/following" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=following"
         following_list: List[UserNetworkItem] = []
         try:
             page.goto(following_url, wait_until="domcontentloaded", timeout=15000)
-            page.wait_for_timeout(2000)
+            page.wait_for_timeout(2500)
             
             js_extract = """
-            (maxLimit) => {
+            (args) => {
+                const maxLimit = args.maxLimit;
+                const targetName = (args.target || "").toLowerCase();
                 const results = [];
-                const cards = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"], a[role="link"][tabindex="0"]');
-                cards.forEach(card => {
+                const reservedHandles = new Set([
+                    'profile.php', 'friends', 'followers', 'following', 'about', 'photos',
+                    'videos', 'groups', 'pages', 'watch', 'reel', 'reels', 'events',
+                    'marketplace', 'gaming', 'stories', 'settings', 'messages', 'help',
+                    'notifications', 'bookmarks', 'login', 'recover', 'checkpoint', 'policies',
+                    'allactivity', 'privacy', 'ad_preferences', 'home.php'
+                ]);
+
+                const candidateLinks = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"] a[role="link"], div[role="main"] a[role="link"]');
+                candidateLinks.forEach(linkEl => {
                     if (results.length >= maxLimit) return;
-                    const link = card.getAttribute('href') || "";
-                    const name = card.textContent?.trim() || "";
-                    const img = card.querySelector('img')?.getAttribute('src') || "";
-                    if (link && name && name.length > 2 && !name.includes("Facebook") && !results.some(r => r.name === name)) {
+                    const href = linkEl.getAttribute('href') || "";
+                    if (!href) return;
+
+                    let username = "";
+                    let userId = "";
+
+                    // Case 1: profile.php?id=12345678
+                    const idMatch = href.match(/profile\\.php\\?id=(\\d+)/i) || href.match(/[?&]id=(\\d+)/i);
+                    if (idMatch && idMatch[1]) {
+                        userId = idMatch[1];
+                        username = idMatch[1];
+                    } else {
+                        // Case 2: vanity handle
+                        try {
+                            let clean = href.replace(/^https?:\\/\\/(www\\.|m\\.)?facebook\\.com\\/?/i, '');
+                            clean = clean.split('?')[0].split('#')[0].replace(/^\\/+|\\/+$/g, '');
+                            const firstPart = clean.split('/')[0];
+                            if (firstPart && !reservedHandles.has(firstPart.toLowerCase()) && firstPart.toLowerCase() !== targetName) {
+                                username = firstPart;
+                                userId = firstPart;
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (!username) return;
+
+                    // Extract full name
+                    let name = linkEl.textContent?.trim() || "";
+                    const card = linkEl.closest('div[role="listitem"]') || linkEl.closest('div.x1rg5ohu') || linkEl.parentElement;
+                    if ((!name || name.length < 2 || name.includes("Facebook")) && card) {
+                        const headingOrSpan = card.querySelector('span[dir="auto"], strong, h3, h4');
+                        if (headingOrSpan) {
+                            name = headingOrSpan.textContent?.trim() || "";
+                        }
+                    }
+
+                    if (name && /^(Follow|Following|Add Friend|Remove|Message|Mutual friends|\\d+\\s+mutual|Friends)$/i.test(name)) {
+                        name = username;
+                    }
+
+                    // Extract avatar
+                    let pfp = "";
+                    const imgEl = linkEl.querySelector('img') || card?.querySelector('img');
+                    if (imgEl) {
+                        pfp = imgEl.getAttribute('src') || "";
+                    }
+
+                    if (!results.some(r => r.username.toLowerCase() === username.toLowerCase())) {
                         results.push({
-                            username: link.split('?')[0].replace('https://www.facebook.com/', '').replace('/', ''),
-                            fullName: name,
-                            pfp: img
+                            username: username,
+                            userId: userId || username,
+                            fullName: name || username,
+                            pfp: pfp
                         });
                     }
                 });
                 return results;
             }
             """
-            raw_items = page.evaluate(js_extract, max_following) or []
-            self.logger.info(f"Found {len(raw_items)} following profiles for {target}")
-            for u in raw_items:
+            
+            raw_items_dict = {}
+            scroll_rounds = max(2, min(12, (max_following + 7) // 8))
+            for r in range(scroll_rounds):
+                batch = page.evaluate(js_extract, {"maxLimit": max_following, "target": target_clean}) or []
+                for item in batch:
+                    u_key = item.get("username", "").strip().lower()
+                    if u_key and u_key not in raw_items_dict:
+                        raw_items_dict[u_key] = item
+                if len(raw_items_dict) >= max_following:
+                    break
+                page.evaluate("window.scrollBy(0, 1500)")
+                page.wait_for_timeout(1200)
+
+            self.logger.info(f"Found {len(raw_items_dict)} following profiles for {target}")
+            for u in list(raw_items_dict.values())[:max_following]:
                 following_list.append(UserNetworkItem(
-                    user_id=u.get("username", "0"),
-                    username=u.get("username", ""),
-                    full_name=u.get("fullName"),
+                    user_id=str(u.get("userId") or u.get("username")),
+                    username=str(u.get("username")),
+                    full_name=u.get("fullName") or u.get("username"),
                     profile_pic_url=u.get("pfp"),
                     relationship_type="following",
                     scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")

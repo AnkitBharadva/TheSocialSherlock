@@ -3,14 +3,19 @@ import os
 import random
 import logging
 import time
+import hashlib
+import urllib.parse
 from datetime import datetime, timezone, timedelta
 from typing import List, Dict, Any, Optional
 from models.profile import UserProfile, Identity, BioStats
-from models.post import Post, Engagement, MediaItem
+from models.post import Post, Engagement, MediaItem, LocationData
 from models.comment import Comment, Reply
+from models.story import StoryItem
+from models.network import UserNetworkItem
 from scrapers.base import BaseScraper, ProfileNotFoundError, PrivateProfileError, DetectionError
 from scrapling.fetchers import DynamicFetcher
 from scrapling.engines.toolbelt.custom import Response
+from utils.media import get_file_extension
 
 def check_facebook_block(response: Response) -> bool:
     """Check if the response indicates a Facebook login wall or block page."""
@@ -143,17 +148,25 @@ class FacebookScraper(BaseScraper):
             // Remove any previous markers
             document.querySelectorAll('[data-fb-post-container]').forEach(el => el.removeAttribute('data-fb-post-container'));
             
-            const btns = document.querySelectorAll('[aria-label*="Actions for this post"]');
+            let btns = Array.from(document.querySelectorAll('[aria-label*="Actions for this post"]'));
+            if (btns.length === 0) {
+                btns = Array.from(document.querySelectorAll('[aria-haspopup="menu"][aria-label*="Action" i], [aria-haspopup="menu"][aria-label*="Option" i], [aria-label*="More options" i]'));
+            }
             let markedCount = 0;
             
             for (const btn of btns) {
                 let el = btn;
                 let bestCandidate = null;
+                let fallbackCandidate = null;
                 
                 // Walk up to find the container level where parent has multiple post children
                 for (let i = 0; i < 20; i++) {
                     el = el.parentElement;
                     if (!el || el === document.body) break;
+
+                    if (!fallbackCandidate && (el.querySelector('[data-ad-preview="message"], [data-ad-comet-preview="message"]') || el.getAttribute('data-pagelet') || el.getAttribute('role') === 'article')) {
+                        fallbackCandidate = el;
+                    }
                     
                     const parent = el.parentElement;
                     if (parent && parent.children.length >= 2) {
@@ -170,9 +183,34 @@ class FacebookScraper(BaseScraper):
                     }
                 }
                 
-                if (bestCandidate && !bestCandidate.hasAttribute('data-fb-post-container')) {
-                    bestCandidate.setAttribute('data-fb-post-container', String(markedCount));
+                const finalContainer = bestCandidate || fallbackCandidate;
+                if (finalContainer && !finalContainer.hasAttribute('data-fb-post-container')) {
+                    finalContainer.setAttribute('data-fb-post-container', String(markedCount));
                     markedCount++;
+                }
+            }
+
+            // Fallback 1: Message preview or FeedUnit containers
+            if (markedCount === 0) {
+                const messageEls = document.querySelectorAll('[data-ad-preview="message"], [data-ad-comet-preview="message"]');
+                for (const mEl of messageEls) {
+                    const container = mEl.closest('div[role="feed"] > div') || mEl.closest('div[data-pagelet^="FeedUnit"]') || mEl.closest('div[role="article"]') || mEl.parentElement?.parentElement;
+                    if (container && !container.hasAttribute('data-fb-post-container')) {
+                        container.setAttribute('data-fb-post-container', String(markedCount));
+                        markedCount++;
+                    }
+                }
+            }
+
+            // Fallback 2: Post permalink links
+            if (markedCount === 0) {
+                const postLinks = document.querySelectorAll('a[href*="/posts/"], a[href*="story_fbid="], a[href*="fbid="], a[href*="/reel/"]');
+                for (const pl of postLinks) {
+                    const container = pl.closest('div[role="feed"] > div') || pl.closest('div[data-pagelet^="FeedUnit"]') || pl.closest('div[role="article"]');
+                    if (container && !container.hasAttribute('data-fb-post-container')) {
+                        container.setAttribute('data-fb-post-container', String(markedCount));
+                        markedCount++;
+                    }
                 }
             }
             
@@ -210,13 +248,22 @@ class FacebookScraper(BaseScraper):
                 
             if comment_url:
                 post_page = None
+                use_current_page = False
                 try:
-                    self.logger.info(f"Fetching comments for post {post_obj.post_id} from {comment_url}...")
-                    post_page = page.context.new_page()
-                    post_page.goto(comment_url, wait_until="domcontentloaded")
-                    post_page.wait_for_timeout(4000)
-                    post_page.keyboard.press("Escape")
-                    post_page.wait_for_timeout(1000)
+                    curr_url_clean = page.url.rstrip("/") if hasattr(page, "url") else ""
+                    if (curr_url_clean and 
+                        (curr_url_clean == comment_url.rstrip("/") or 
+                         (post_obj.post_id and post_obj.post_id in curr_url_clean) or 
+                         (post_obj.post_url and post_obj.post_url.rstrip("/") in curr_url_clean))):
+                        post_page = page
+                        use_current_page = True
+                    else:
+                        self.logger.info(f"Fetching comments for post {post_obj.post_id} from {comment_url}...")
+                        post_page = page.context.new_page()
+                        post_page.goto(comment_url, wait_until="domcontentloaded")
+                        post_page.wait_for_timeout(4000)
+                        post_page.keyboard.press("Escape")
+                        post_page.wait_for_timeout(1000)
                     
                     # If it's a Reel or Watch page, open the comment drawer panel by clicking the Comments button
                     is_reel_or_watch = "/reel/" in post_page.url or "/watch/" in post_page.url or "/share/v/" in post_page.url or "video" in post_obj.post_type
@@ -238,7 +285,7 @@ class FacebookScraper(BaseScraper):
                                 return title && title.textContent.toLowerCase().includes('comment');
                             });
                             if (svgBtn) {
-                                const clickable = svgBtn.closest('[role="button"]') || svgBtn.parentElement;
+                                clickable = svgBtn.closest('[role="button"]') || svgBtn.parentElement;
                                 if (clickable) {
                                     clickable.click();
                                     return true;
@@ -293,7 +340,7 @@ class FacebookScraper(BaseScraper):
                 except Exception as c_err:
                     self.logger.warning(f"Failed to fetch comments for post {post_obj.post_id}: {c_err}")
                 finally:
-                    if post_page:
+                    if post_page and not use_current_page:
                         try:
                             post_page.close()
                         except Exception:
@@ -461,11 +508,11 @@ class FacebookScraper(BaseScraper):
                 
         return comments_list
 
-    def _parse_post_element(self, page, post_el, username: str, seen_post_ids: set) -> Optional[Post]:
+    def _parse_post_element(self, page, post_el, username: str, seen_post_ids: set, is_single_post: bool = False) -> Optional[Post]:
         post_text = post_el.inner_text()
         
         js_post_extractor = """
-        (postEl) => {
+        (postEl, isSinglePost) => {
             let likes = 0;
             let comments = 0;
             let shares = 0;
@@ -496,8 +543,8 @@ class FacebookScraper(BaseScraper):
             // Determine if this is a marked post container (from _find_post_containers)
             const isMarkedPost = postEl.hasAttribute('data-fb-post-container');
             
-            // Filter out comments (only if NOT a marked post container)
-            if (!isMarkedPost) {
+            // Filter out comments (only if NOT a marked post container and NOT a single post page)
+            if (!isMarkedPost && !isSinglePost) {
                 if (postEl.parentElement?.closest('div[role="article"]')) return { isComment: true };
                 const links = Array.from(postEl.querySelectorAll('a'));
                 const hasPostLink = links.some(link => {
@@ -558,6 +605,17 @@ class FacebookScraper(BaseScraper):
                 }
             }
 
+            // Fallback: Resolve postId from window.location if on a single post/reel page
+            if (!postId) {
+                const curHref = window.location.href;
+                const mReel = curHref.match(/\\/reel\\/([a-zA-Z0-9_-]+)/);
+                const mPost = curHref.match(/\\/posts\\/([a-zA-Z0-9_-]+)/);
+                const mFbid = curHref.match(/fbid=([a-zA-Z0-9_-]+)/) || curHref.match(/story_fbid=([a-zA-Z0-9_-]+)/);
+                if (mReel) { postId = mReel[1]; postUrl = curHref; }
+                else if (mPost) { postId = mPost[1]; postUrl = curHref; }
+                else if (mFbid) { postId = mFbid[1]; postUrl = curHref; }
+            }
+
             // 1.5 Extract Timestamp String
             // Fallback A: Extract from container's innerText (first few lines)
             const textLines = (postEl.innerText || "").split('\\n').map(l => l.trim()).filter(Boolean);
@@ -593,7 +651,7 @@ class FacebookScraper(BaseScraper):
             if (previewEl) {
                 caption = previewEl.innerText.trim();
             } else {
-                const divs = Array.from(postEl.querySelectorAll('div[dir="auto"]'));
+                const divs = Array.from(postEl.querySelectorAll('div[dir="auto"], span[dir="auto"]'));
                 const candidates = divs.filter(d => {
                     const parentArticle = d.closest('div[role="article"]');
                     if (parentArticle && parentArticle !== postEl) return false;
@@ -601,8 +659,9 @@ class FacebookScraper(BaseScraper):
                     if (d.closest('div[role="button"]')) return false;
                     if (d.closest('a')) return false;
                     
-                    const text = d.innerText.trim();
+                    const text = (d.innerText || "").trim();
                     if (!text || text.length < 5) return false;
+                    if (text.includes("· Follow") || text.includes("Original audio") || text.includes("Find friends") || text.includes("Reels") || text.includes("Notifications")) return false;
                     return true;
                 });
                 if (candidates.length > 0) {
@@ -671,7 +730,23 @@ class FacebookScraper(BaseScraper):
                 }
             }
 
-            // 4. Media URLs
+            // Fallback metrics from line analysis (especially on Reels layout)
+            if (likes === 0 && comments === 0) {
+                const allText = postEl.innerText || "";
+                const lines = allText.split('\\n').map(l => l.trim()).filter(Boolean);
+                const metricIdx = lines.findIndex(l => /^[\\d.]+[KMB]?$/i.test(l));
+                if (metricIdx !== -1) {
+                    likes = parseVal(lines[metricIdx]);
+                    if (lines[metricIdx + 1] && /^[\\d.]+[KMB]?$/i.test(lines[metricIdx + 1])) {
+                        comments = parseVal(lines[metricIdx + 1]);
+                    }
+                    if (lines[metricIdx + 2] && /^[\\d.]+[KMB]?$/i.test(lines[metricIdx + 2])) {
+                        shares = parseVal(lines[metricIdx + 2]);
+                    }
+                }
+            }
+
+            // 4. Media URLs (images and videos)
             const imgs = Array.from(postEl.querySelectorAll('img'));
             for (const img of imgs) {
                 const parentArticle = img.closest('div[role="article"]');
@@ -683,6 +758,16 @@ class FacebookScraper(BaseScraper):
                     if (img.closest('[role="toolbar"]') || img.closest('[aria-label*="reaction" i]')) continue;
                     mediaUrls.push(src);
                 }
+            }
+
+            const videoEls = Array.from(postEl.querySelectorAll('video'));
+            for (const v of videoEls) {
+                const src = v.currentSrc || v.src || v.querySelector('source')?.src;
+                if (src && !src.startsWith('blob:') && !mediaUrls.includes(src)) {
+                    mediaUrls.push(src);
+                }
+                const poster = v.poster || v.getAttribute('poster');
+                if (poster && !mediaUrls.includes(poster)) mediaUrls.push(poster);
             }
 
             return { likes, comments, shares, caption, mediaUrls, postId, postUrl, timestampStr, isComment: false };
@@ -700,11 +785,11 @@ class FacebookScraper(BaseScraper):
             
         post_data = {"likes": 0, "comments": 0, "shares": 0, "caption": "", "mediaUrls": [], "postId": None, "postUrl": None, "timestampStr": None, "isComment": False}
         try:
-            post_data = post_el.evaluate(js_post_extractor)
+            post_data = post_el.evaluate(js_post_extractor, is_single_post)
         except Exception as je:
             self.logger.warning(f"Failed to evaluate unified JS post extractor: {je}")
             
-        if post_data.get("isComment"):
+        if post_data.get("isComment") and not is_single_post:
             return None
             
         post_id = post_data.get("postId")
@@ -717,7 +802,7 @@ class FacebookScraper(BaseScraper):
         share_count = post_data.get("shares") or 0
         
         # If post_id wasn't found from links, try hovering more query-only links to resolve them
-        if not post_id:
+        if not post_id and not is_single_post:
             try:
                 cft_links = post_el.locator('a[href^="?__cft__"], a[href^="?__tn__"]')
                 for li in range(min(cft_links.count(), 5)):
@@ -728,7 +813,7 @@ class FacebookScraper(BaseScraper):
                     except Exception:
                         continue
                 # Re-evaluate the extractor after hovering
-                post_data2 = post_el.evaluate(js_post_extractor)
+                post_data2 = post_el.evaluate(js_post_extractor, is_single_post)
                 if post_data2.get("postId"):
                     post_id = post_data2["postId"]
                     post_url = post_data2.get("postUrl")
@@ -737,10 +822,16 @@ class FacebookScraper(BaseScraper):
             except Exception:
                 pass
         
+        # Fallback post_id resolution from page URL if on single post
+        if not post_id and is_single_post:
+            m_id = re.search(r'/reel/([a-zA-Z0-9_-]+)', page.url) or re.search(r'/posts/([a-zA-Z0-9_-]+)', page.url) or re.search(r'fbid=([a-zA-Z0-9_-]+)', page.url)
+            if m_id:
+                post_id = m_id.group(1)
+                post_url = page.url
+                
         # Generate fallback post_id from caption hash if still not found
         if not post_id:
             if caption:
-                import hashlib
                 post_id = f"fb_{hashlib.md5(caption.encode('utf-8')).hexdigest()[:12]}"
                 post_url = None
                 self.logger.debug(f"Generated fallback post_id from caption hash: {post_id}")
@@ -846,6 +937,22 @@ class FacebookScraper(BaseScraper):
                 duration_sec=None
             ))
             
+        # Extract check-in / location if present in post
+        loc_data = None
+        m_loc = re.search(r'(?:—\s*at|is\s+at|in)\s+([A-Za-z0-9\s,.-]+?)(?:\.|\n|$)', caption)
+        try:
+            place_link = post_el.locator('a[href*="/pages/"], a[href*="facebook.com/places/"], a[href*="/location/"]')
+            if place_link.count() > 0:
+                p_text = place_link.first.inner_text().strip()
+                if p_text and len(p_text) > 1:
+                    loc_data = LocationData(name=p_text, city=p_text.split(",")[0].strip() if "," in p_text else p_text)
+            elif m_loc:
+                p_name = m_loc.group(1).strip()
+                if 2 < len(p_name) < 80:
+                    loc_data = LocationData(name=p_name, city=p_name.split(",")[0].strip() if "," in p_name else p_name)
+        except Exception:
+            pass
+
         return Post(
             post_id=post_id,
             post_url=post_url,
@@ -856,6 +963,7 @@ class FacebookScraper(BaseScraper):
             posted_at=format_iso_timestamp(timestamp),
             engagement=engagement,
             media=media_list,
+            location=loc_data,
             comments=comments_list
         )
 
@@ -866,8 +974,24 @@ class FacebookScraper(BaseScraper):
         from scrapling.engines._browsers._controllers import DynamicSession
         kwargs = self.get_fetcher_kwargs()
         
-        profile_url = f"https://www.facebook.com/{username}/"
-        self.logger.info(f"Scraping Facebook profile: {username}")
+        if hashtag:
+            target_clean = target.lstrip("#").strip()
+            if "hashtag/" in target_clean:
+                target_clean = target_clean.split("hashtag/")[-1].strip("/")
+            username = target_clean
+            profile_url = f"https://www.facebook.com/hashtag/{target_clean}/"
+            self.logger.info(f"Scraping Facebook hashtag for discovery: #{target_clean}")
+        else:
+            target_clean = target.strip()
+            if target_clean.startswith("http://") or target_clean.startswith("https://"):
+                from urllib.parse import urlparse
+                parts = [p for p in urlparse(target_clean).path.strip("/").split("/") if p]
+                if parts:
+                    target_clean = parts[0]
+            target_clean = target_clean.lstrip("@").strip()
+            username = target_clean
+            profile_url = f"https://www.facebook.com/{username}/"
+            self.logger.info(f"Scraping Facebook profile for discovery: {username}")
         
         # Result containers
         result_container = {
@@ -886,7 +1010,7 @@ class FacebookScraper(BaseScraper):
                 # Check if private profile or restricted page
                 body_text = page.locator("body").inner_text()
                 if "Content Not Found" in body_text or "This content isn't available right now" in body_text:
-                    result_container["error"] = f"Facebook profile '{username}' is unavailable or not found."
+                    result_container["error"] = f"Facebook {'hashtag #' + username if hashtag else 'profile ' + username} is unavailable or not found."
                     result_container["error_type"] = "ProfileNotFoundError"
                     return
                     
@@ -898,174 +1022,200 @@ class FacebookScraper(BaseScraper):
                     result_container["error_type"] = "DetectionError"
                     return
                     
-                # Perform parsing of profile details at the top scroll position
-                self.logger.info("Parsing Facebook profile metadata...")
-                
-                # 1. Parse Profile Name
-                full_name = None
-                meta_title_loc = page.locator('meta[property="og:title"]')
-                if meta_title_loc.count() > 0:
-                    meta_val = meta_title_loc.first.get_attribute("content")
-                    if meta_val:
-                        # e.g., "Narendra Modi | Facebook" -> "Narendra Modi"
-                        full_name = meta_val.split("|")[0].split("-")[0].strip()
-                        
-                if not full_name:
-                    name_locator = page.locator("h1")
-                    for h_idx in range(name_locator.count()):
-                        txt = name_locator.nth(h_idx).inner_text().strip()
-                        if txt and txt not in ("Notifications", "Facebook", "Search results", "Menu", "Navigation", "Search"):
-                            full_name = txt
-                            break
-                            
-                if not full_name:
-                    # Fallback to page title
-                    title = page.title()
-                    if title:
-                        title_clean = title.split("|")[0].split("-")[0].strip()
-                        # Remove notification counts like (20+) or (1)
-                        title_clean = re.sub(r"\(\d+\+?\)\s*", "", title_clean).strip()
-                        if title_clean and title_clean not in ("Facebook", "Notifications", "Home"):
-                            full_name = title_clean
-                if not full_name:
-                    full_name = username
-                        
-                # 0. User ID Extraction from HTML source
-                html_content = page.content()
-                user_id = "0"
-                m_page_id = re.search(r'"pageID":"(\d+)"', html_content) or \
-                            re.search(r'"profile_id":"?(\d+)"?', html_content) or \
-                            re.search(r'"userID":"?(\d+)"?', html_content) or \
-                            re.search(r'meta property="page_id" content="(\d+)"', html_content) or \
-                            re.search(r'fb://page/(\d+)', html_content) or \
-                            re.search(r'fb://profile/(\d+)', html_content) or \
-                            re.search(r'"entity_id":"?(\d+)"?', html_content)
-                if m_page_id:
-                    user_id = m_page_id.group(1)
-
-                # 2. Parse Bio / Intro text
-                bio = None
-                intro_locator = page.locator('div:has-text("Intro")')
-                if intro_locator.count() > 0:
-                    bio_text = intro_locator.first.inner_text()
-                    bio = bio_text.replace("Intro", "").strip()
-                    
-                # 3. Parse Followers / Following / Likes / Friends via RegEx on page text
-                followers_count = 0
-                following_count = 0
-                post_count = 0
-                
-                body_text = page.locator("body").inner_text()
-                m_followers = re.search(r"([\d,.]+[KMB]?)\s*followers", body_text, re.IGNORECASE)
-                if m_followers:
-                    followers_count = parse_compact_number(m_followers.group(1))
+                if hashtag:
+                    identity = Identity(
+                        username=f"tag_{username}",
+                        full_name=f"Hashtag: #{username}",
+                        user_id="0",
+                        profile_pic_url=None,
+                        profile_pic_local=None,
+                        is_verified=False,
+                        account_type="hashtag",
+                        external_url=None
+                    )
+                    bio_stats = BioStats(
+                        bio=f"Facebook hashtag explore page for #{username}",
+                        follower_count=0,
+                        following_count=0,
+                        post_count=0,
+                        is_private=False,
+                        is_business=False,
+                        category=None,
+                        scraped_at=format_iso_timestamp(None)
+                    )
+                    profile = UserProfile(
+                        identity=identity,
+                        bio_stats=bio_stats,
+                        posts=[]
+                    )
+                    result_container["profile"] = profile
                 else:
-                    m_people = re.search(r"Followed by\s*([\d,.]+[KMB]?)\s*people", body_text, re.IGNORECASE)
-                    if m_people:
-                        followers_count = parse_compact_number(m_people.group(1))
+                    # Perform parsing of profile details at the top scroll position
+                    self.logger.info("Parsing Facebook profile metadata...")
+                    
+                    # 1. Parse Profile Name
+                    full_name = None
+                    meta_title_loc = page.locator('meta[property="og:title"]')
+                    if meta_title_loc.count() > 0:
+                        meta_val = meta_title_loc.first.get_attribute("content")
+                        if meta_val:
+                            full_name = meta_val.split("|")[0].split("-")[0].strip()
+                            
+                    if not full_name:
+                        name_locator = page.locator("h1")
+                        for h_idx in range(name_locator.count()):
+                            txt = name_locator.nth(h_idx).inner_text().strip()
+                            if txt and txt not in ("Notifications", "Facebook", "Search results", "Menu", "Navigation", "Search"):
+                                full_name = txt
+                                break
+                                
+                    if not full_name:
+                        # Fallback to page title
+                        title = page.title()
+                        if title:
+                            title_clean = title.split("|")[0].split("-")[0].strip()
+                            title_clean = re.sub(r"\(\d+\+?\)\s*", "", title_clean).strip()
+                            if title_clean and title_clean not in ("Facebook", "Notifications", "Home"):
+                                full_name = title_clean
+                    if not full_name:
+                        full_name = username
+                            
+                    # 0. User ID Extraction from HTML source
+                    html_content = page.content()
+                    user_id = "0"
+                    m_page_id = re.search(r'"pageID":"(\d+)"', html_content) or \
+                                re.search(r'"profile_id":"?(\d+)"?', html_content) or \
+                                re.search(r'"userID":"?(\d+)"?', html_content) or \
+                                re.search(r'meta property="page_id" content="(\d+)"', html_content) or \
+                                re.search(r'fb://page/(\d+)', html_content) or \
+                                re.search(r'fb://profile/(\d+)', html_content) or \
+                                re.search(r'"entity_id":"?(\d+)"?', html_content)
+                    if m_page_id:
+                        user_id = m_page_id.group(1)
+
+                    # 2. Parse Bio / Intro text
+                    bio = None
+                    intro_locator = page.locator('div:has-text("Intro")')
+                    if intro_locator.count() > 0:
+                        bio_text = intro_locator.first.inner_text()
+                        bio = bio_text.replace("Intro", "").strip()
                         
-                m_likes = re.search(r"([\d,.]+[KMB]?)\s*likes", body_text, re.IGNORECASE)
-                if m_likes and followers_count == 0:
-                    followers_count = parse_compact_number(m_likes.group(1))
+                    # 3. Parse Followers / Following / Likes / Friends via RegEx on page text
+                    followers_count = 0
+                    following_count = 0
+                    post_count = 0
                     
-                m_friends = re.search(r"([\d,.]+[KMB]?)\s*friends", body_text, re.IGNORECASE)
-                if m_friends and followers_count == 0:
-                    followers_count = parse_compact_number(m_friends.group(1))
-                    
-                # 4. Profile Photo URL (avoid default generic silhouette t1.30497-1 and facebook logo)
-                profile_photo_url = None
-                photo_selectors = [
-                    'div[aria-label*="profile picture" i] img',
-                    'a[aria-label*="profile picture" i] img',
-                    'img[aria-label="Profile picture"]',
-                    'img[aria-label*="profile" i]',
-                    'svg image',
-                    'img[src*="scontent"]'
-                ]
-                for sel in photo_selectors:
-                    img_loc = page.locator(sel)
-                    for i_idx in range(img_loc.count()):
-                        src = img_loc.nth(i_idx).get_attribute("src") or img_loc.nth(i_idx).get_attribute("xlink:href")
-                        if src and src.startswith("http") and not ("t1.30497-1" in src or "453178253" in src or "facebook_logo" in src or "fb_icon" in src):
-                            profile_photo_url = src
+                    body_text = page.locator("body").inner_text()
+                    m_followers = re.search(r"([\d,.]+[KMB]?)\s*followers", body_text, re.IGNORECASE)
+                    if m_followers:
+                        followers_count = parse_compact_number(m_followers.group(1))
+                    else:
+                        m_people = re.search(r"Followed by\s*([\d,.]+[KMB]?)\s*people", body_text, re.IGNORECASE)
+                        if m_people:
+                            followers_count = parse_compact_number(m_people.group(1))
+                            
+                    m_likes = re.search(r"([\d,.]+[KMB]?)\s*likes", body_text, re.IGNORECASE)
+                    if m_likes and followers_count == 0:
+                        followers_count = parse_compact_number(m_likes.group(1))
+                        
+                    m_friends = re.search(r"([\d,.]+[KMB]?)\s*friends", body_text, re.IGNORECASE)
+                    if m_friends and followers_count == 0:
+                        followers_count = parse_compact_number(m_friends.group(1))
+                        
+                    # 4. Profile Photo URL (avoid default generic silhouette t1.30497-1 and facebook logo)
+                    profile_photo_url = None
+                    photo_selectors = [
+                        'div[aria-label*="profile picture" i] img',
+                        'a[aria-label*="profile picture" i] img',
+                        'img[aria-label="Profile picture"]',
+                        'img[aria-label*="profile" i]',
+                        'svg image',
+                        'img[src*="scontent"]'
+                    ]
+                    for sel in photo_selectors:
+                        img_loc = page.locator(sel)
+                        for i_idx in range(img_loc.count()):
+                            src = img_loc.nth(i_idx).get_attribute("src") or img_loc.nth(i_idx).get_attribute("xlink:href")
+                            if src and src.startswith("http") and not ("t1.30497-1" in src or "453178253" in src or "facebook_logo" in src or "fb_icon" in src):
+                                profile_photo_url = src
+                                break
+                        if profile_photo_url:
                             break
                     if profile_photo_url:
-                        break
-                if profile_photo_url:
-                    profile_photo_url = re.sub(r'[?&]ctp=[^&]+', '', profile_photo_url)
-                    profile_photo_url = re.sub(r'[?&]cstp=[^&]+', '', profile_photo_url)
+                        profile_photo_url = re.sub(r'[?&]ctp=[^&]+', '', profile_photo_url)
+                        profile_photo_url = re.sub(r'[?&]cstp=[^&]+', '', profile_photo_url)
 
-                # 5. Verified Status
-                is_verified = page.locator('[aria-label="Verified"], [aria-label*="verified" i]').count() > 0
-                
-                # 6. External Link
-                external_link = None
-                link_locs = page.locator('a[href*="l.facebook.com"]')
-                if link_locs.count() > 0:
-                    raw_href = link_locs.first.get_attribute("href")
-                    m_url = re.search(r"[?&]u=([^&]+)", raw_href)
-                    if m_url:
-                        import urllib.parse
-                        external_link = urllib.parse.unquote(m_url.group(1))
-                    else:
-                        external_link = raw_href
+                    # 5. Verified Status
+                    is_verified = page.locator('[aria-label="Verified"], [aria-label*="verified" i]').count() > 0
+                    
+                    # 6. External Link
+                    external_link = None
+                    link_locs = page.locator('a[href*="l.facebook.com"]')
+                    if link_locs.count() > 0:
+                        raw_href = link_locs.first.get_attribute("href")
+                        m_url = re.search(r"[?&]u=([^&]+)", raw_href)
+                        if m_url:
+                            import urllib.parse
+                            external_link = urllib.parse.unquote(m_url.group(1))
+                        else:
+                            external_link = raw_href
+                            
+                    # Determine Category & Account Type
+                    category = None
+                    cat_match = re.search(r'([A-Za-z\s]+)\s*·\s*[\d\.]+[KMB]?\s*like', body_text, re.IGNORECASE)
+                    if cat_match:
+                        category = cat_match.group(1).strip()
                         
-                # Determine Category & Account Type
-                category = None
-                cat_match = re.search(r'([A-Za-z\s]+)\s*·\s*[\d\.]+[KMB]?\s*like', body_text, re.IGNORECASE)
-                if cat_match:
-                    category = cat_match.group(1).strip()
+                    account_type = "personal"
+                    if is_verified or category or "Page" in body_text or "page" in body_text or "Government official" in body_text or "Politician" in body_text or "Public figure" in body_text:
+                        account_type = "business"
+                    elif "Creator" in body_text or "creator" in body_text:
+                        account_type = "creator"
+                        
+                    profile_photo_ext = "jpg"
+                    if profile_photo_url:
+                        from utils.media import get_file_extension
+                        profile_photo_ext = get_file_extension(profile_photo_url)
+                        
+                    identity = Identity(
+                        username=username,
+                        full_name=full_name,
+                        user_id=user_id,
+                        profile_pic_url=profile_photo_url,
+                        profile_pic_local=f"profile_photo.{profile_photo_ext}" if profile_photo_url else None,
+                        is_verified=is_verified,
+                        account_type=account_type,
+                        external_url=external_link
+                    )
                     
-                account_type = "personal"
-                if is_verified or category or "Page" in body_text or "page" in body_text or "Government official" in body_text or "Politician" in body_text or "Public figure" in body_text:
-                    account_type = "business"
-                elif "Creator" in body_text or "creator" in body_text:
-                    account_type = "creator"
+                    bio_stats = BioStats(
+                        bio=bio,
+                        follower_count=followers_count,
+                        following_count=following_count,
+                        post_count=post_count,
+                        is_private=False,
+                        is_business=account_type == "business",
+                        category=category,
+                        scraped_at=format_iso_timestamp(None)
+                    )
                     
-                profile_photo_ext = "jpg"
-                if profile_photo_url:
-                    from utils.media import get_file_extension
-                    profile_photo_ext = get_file_extension(profile_photo_url)
+                    profile = UserProfile(
+                        identity=identity,
+                        bio_stats=bio_stats,
+                        posts=[]
+                    )
+                    result_container["profile"] = profile
                     
-                identity = Identity(
-                    username=username,
-                    full_name=full_name,
-                    user_id=user_id,
-                    profile_pic_url=profile_photo_url,
-                    profile_pic_local=f"profile_photo.{profile_photo_ext}" if profile_photo_url else None,
-                    is_verified=is_verified,
-                    account_type=account_type,
-                    external_url=external_link
-                )
-                
-                bio_stats = BioStats(
-                    bio=bio,
-                    follower_count=followers_count,
-                    following_count=following_count,
-                    post_count=post_count,
-                    is_private=False,
-                    is_business=account_type == "business",
-                    category=category,
-                    scraped_at=format_iso_timestamp(None)
-                )
-                
-                profile = UserProfile(
-                    identity=identity,
-                    bio_stats=bio_stats,
-                    posts=[]
-                )
-                result_container["profile"] = profile
-                
-                # 7. Navigate to "Posts" tab to ensure timeline view
-                self.logger.info("Navigating to Posts tab...")
-                try:
-                    posts_tab = page.locator(f'a[href*="/{username}/"]').filter(has_text="Posts")
-                    if posts_tab.count() > 0:
-                        posts_tab.first.click()
-                        page.wait_for_timeout(3000)
-                        self.logger.info("Clicked Posts tab successfully.")
-                except Exception as tab_err:
-                    self.logger.warning(f"Could not navigate to Posts tab: {tab_err}")
+                    # 7. Navigate to "Posts" tab to ensure timeline view
+                    self.logger.info("Navigating to Posts tab...")
+                    try:
+                        posts_tab = page.locator(f'a[href*="/{username}/"]').filter(has_text="Posts")
+                        if posts_tab.count() > 0:
+                            posts_tab.first.click()
+                            page.wait_for_timeout(3000)
+                            self.logger.info("Clicked Posts tab successfully.")
+                    except Exception as tab_err:
+                        self.logger.warning(f"Could not navigate to Posts tab: {tab_err}")
                 
                 # 8. Scroll page dynamically to load enough posts
                 self.logger.info("Scrolling feed to load posts...")
@@ -1112,8 +1262,25 @@ class FacebookScraper(BaseScraper):
                         if sc and sc not in shortcodes:
                             shortcodes.append(sc)
                 
-                bio_stats.post_count = len(shortcodes)
-                profile.posts = []
+                # Fallback: DOM link extraction if containers returned fewer than max_posts
+                if len(shortcodes) < self.max_posts:
+                    link_locs = page.locator('a[href*="/posts/"], a[href*="story_fbid="], a[href*="/reel/"], a[href*="/permalink/"]')
+                    for l_idx in range(link_locs.count()):
+                        if len(shortcodes) >= self.max_posts:
+                            break
+                        try:
+                            href = link_locs.nth(l_idx).get_attribute("href")
+                            if href and not ("comment_id=" in href or "reply_comment_id=" in href):
+                                clean_href = href.split("?")[0] if "/posts/" in href or "/reel/" in href else href
+                                if not clean_href.startswith("http"):
+                                    clean_href = f"https://www.facebook.com{clean_href}"
+                                if clean_href not in shortcodes:
+                                    shortcodes.append(clean_href)
+                        except Exception:
+                            continue
+                
+                if result_container["profile"] and hasattr(result_container["profile"], "bio_stats"):
+                    result_container["profile"].bio_stats.post_count = len(shortcodes)
                 result_container["shortcodes"] = shortcodes
                     
             except Exception as e:
@@ -1138,6 +1305,33 @@ class FacebookScraper(BaseScraper):
                 raise DetectionError(err_msg)
             else:
                 raise RuntimeError(err_msg)
+
+        if not result_container["profile"]:
+            identity = Identity(
+                username=username,
+                full_name=username,
+                user_id="0",
+                profile_pic_url=None,
+                profile_pic_local=None,
+                is_verified=False,
+                account_type="personal",
+                external_url=None
+            )
+            bio_stats = BioStats(
+                bio=None,
+                follower_count=0,
+                following_count=0,
+                post_count=len(result_container.get("shortcodes", [])),
+                is_private=False,
+                is_business=False,
+                category=None,
+                scraped_at=format_iso_timestamp(None)
+            )
+            result_container["profile"] = UserProfile(
+                identity=identity,
+                bio_stats=bio_stats,
+                posts=[]
+            )
                 
         self.stats["succeeded"] += 1
         return result_container["profile"], result_container.get("shortcodes", [])
@@ -1170,14 +1364,22 @@ class FacebookScraper(BaseScraper):
             
         post_containers = self._find_post_containers(page)
         if not post_containers:
-            self.logger.warning(f"Could not find post container on {post_url}")
-            return None
+            main_loc = page.locator('div[role="main"]')
+            if main_loc.count() > 0:
+                post_containers = [main_loc.first]
+            else:
+                post_containers = [page.locator("body").first]
             
         post_el = post_containers[0]
         seen_post_ids = set()
-        post_obj = self._parse_post_element(page, post_el, target_username, seen_post_ids)
+        post_obj = self._parse_post_element(page, post_el, target_username, seen_post_ids, is_single_post=True)
         
         if post_obj:
+            if not post_obj.post_id or post_obj.post_id.startswith("fb_"):
+                m_sid = re.search(r'/reel/([a-zA-Z0-9_-]+)', post_url) or re.search(r'/posts/([a-zA-Z0-9_-]+)', post_url) or re.search(r'fbid=([a-zA-Z0-9_-]+)', post_url)
+                post_obj.post_id = m_sid.group(1) if m_sid else shortcode
+            if not post_obj.post_url:
+                post_obj.post_url = post_url
             self._fetch_comments_for_posts(page, [post_obj], target_username)
             self.stats["posts_scraped"] += 1
             return post_obj
@@ -1618,3 +1820,327 @@ class FacebookScraper(BaseScraper):
             "profile": result_container["profile"],
             "posts": result_container["posts"]
         }
+
+    def scrape_stories(self, target: str, page=None) -> List[StoryItem]:
+        """Scrape active 24-hour stories for target Facebook profile/page."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[StoryItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_stories(target, page=p)
+            try:
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f"https://www.facebook.com/stories/{target}/", page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping Facebook stories for {target}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping active stories for Facebook target: {target}...")
+        stories_url = f"https://www.facebook.com/stories/{target}/"
+        stories_list: List[StoryItem] = []
+        try:
+            page.goto(stories_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(2000)
+            
+            # Check for active story elements in DOM
+            js_extract = """
+            () => {
+                const results = [];
+                const storyCards = document.querySelectorAll('div[data-pagelet*="Story"], div[role="main"] img, div[role="main"] video');
+                storyCards.forEach((el, idx) => {
+                    const isVideo = el.tagName.toLowerCase() === 'video';
+                    const src = el.getAttribute('src') || el.querySelector('video, img')?.getAttribute('src');
+                    if (src && !src.startsWith('data:') && !results.some(r => r.src === src)) {
+                        results.push({
+                            id: `fb_story_${idx}_${Date.now()}`,
+                            type: isVideo ? 'video' : 'photo',
+                            src: src
+                        });
+                    }
+                });
+                return results;
+            }
+            """
+            items = page.evaluate(js_extract) or []
+            self.logger.info(f"Found {len(items)} active story items for {target}")
+            for it in items:
+                m_url = it["src"]
+                ext = "mp4" if it["type"] == "video" else "jpg"
+                s_id = it["id"]
+                stories_list.append(StoryItem(
+                    story_id=s_id,
+                    media_type=it["type"],
+                    media_url=m_url,
+                    local_path=f"stories/media/{s_id}.{ext}",
+                    posted_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                ))
+        except Exception as e:
+            self.logger.warning(f"Error scraping Facebook stories for {target}: {e}")
+            
+        return stories_list
+
+    def scrape_followers(self, target: str, page=None, max_followers: int = 50) -> List[UserNetworkItem]:
+        """Scrape followers for Facebook target page/profile up to max_followers."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[UserNetworkItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_followers(target, page=p, max_followers=max_followers)
+            try:
+                target_clean = target.strip().rstrip("/")
+                f_url = f"https://www.facebook.com/{target_clean}/followers" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=followers"
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f_url, page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping Facebook followers for {target}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping up to {max_followers} followers for Facebook target: {target}...")
+        target_clean = target.strip().rstrip("/")
+        followers_url = f"https://www.facebook.com/{target_clean}/followers" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=followers"
+        followers_list: List[UserNetworkItem] = []
+        try:
+            page.goto(followers_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(2500)
+            
+            js_extract = """
+            (args) => {
+                const maxLimit = args.maxLimit;
+                const targetName = (args.target || "").toLowerCase();
+                const results = [];
+                const reservedHandles = new Set([
+                    'profile.php', 'friends', 'followers', 'following', 'about', 'photos',
+                    'videos', 'groups', 'pages', 'watch', 'reel', 'reels', 'events',
+                    'marketplace', 'gaming', 'stories', 'settings', 'messages', 'help',
+                    'notifications', 'bookmarks', 'login', 'recover', 'checkpoint', 'policies',
+                    'allactivity', 'privacy', 'ad_preferences', 'home.php'
+                ]);
+
+                const candidateLinks = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"] a[role="link"], div[role="main"] a[role="link"]');
+                candidateLinks.forEach(linkEl => {
+                    if (results.length >= maxLimit) return;
+                    const href = linkEl.getAttribute('href') || "";
+                    if (!href) return;
+
+                    let username = "";
+                    let userId = "";
+
+                    // Case 1: profile.php?id=12345678
+                    const idMatch = href.match(/profile\\.php\\?id=(\\d+)/i) || href.match(/[?&]id=(\\d+)/i);
+                    if (idMatch && idMatch[1]) {
+                        userId = idMatch[1];
+                        username = idMatch[1];
+                    } else {
+                        // Case 2: vanity handle
+                        try {
+                            let clean = href.replace(/^https?:\\/\\/(www\\.|m\\.)?facebook\\.com\\/?/i, '');
+                            clean = clean.split('?')[0].split('#')[0].replace(/^\\/+|\\/+$/g, '');
+                            const firstPart = clean.split('/')[0];
+                            if (firstPart && !reservedHandles.has(firstPart.toLowerCase()) && firstPart.toLowerCase() !== targetName) {
+                                username = firstPart;
+                                userId = firstPart;
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (!username) return;
+
+                    // Extract full name
+                    let name = linkEl.textContent?.trim() || "";
+                    const card = linkEl.closest('div[role="listitem"]') || linkEl.closest('div.x1rg5ohu') || linkEl.parentElement;
+                    if ((!name || name.length < 2 || name.includes("Facebook")) && card) {
+                        const headingOrSpan = card.querySelector('span[dir="auto"], strong, h3, h4');
+                        if (headingOrSpan) {
+                            name = headingOrSpan.textContent?.trim() || "";
+                        }
+                    }
+
+                    if (name && /^(Follow|Following|Add Friend|Remove|Message|Mutual friends|\\d+\\s+mutual|Friends)$/i.test(name)) {
+                        name = username;
+                    }
+
+                    // Extract avatar
+                    let pfp = "";
+                    const imgEl = linkEl.querySelector('img') || card?.querySelector('img');
+                    if (imgEl) {
+                        pfp = imgEl.getAttribute('src') || "";
+                    }
+
+                    if (!results.some(r => r.username.toLowerCase() === username.toLowerCase())) {
+                        results.push({
+                            username: username,
+                            userId: userId || username,
+                            fullName: name || username,
+                            pfp: pfp
+                        });
+                    }
+                });
+                return results;
+            }
+            """
+            
+            raw_items_dict = {}
+            scroll_rounds = max(2, min(12, (max_followers + 7) // 8))
+            for r in range(scroll_rounds):
+                batch = page.evaluate(js_extract, {"maxLimit": max_followers, "target": target_clean}) or []
+                for item in batch:
+                    u_key = item.get("username", "").strip().lower()
+                    if u_key and u_key not in raw_items_dict:
+                        raw_items_dict[u_key] = item
+                if len(raw_items_dict) >= max_followers:
+                    break
+                page.evaluate("window.scrollBy(0, 1500)")
+                page.wait_for_timeout(1200)
+
+            self.logger.info(f"Found {len(raw_items_dict)} follower profiles for {target}")
+            for u in list(raw_items_dict.values())[:max_followers]:
+                followers_list.append(UserNetworkItem(
+                    user_id=str(u.get("userId") or u.get("username")),
+                    username=str(u.get("username")),
+                    full_name=u.get("fullName") or u.get("username"),
+                    profile_pic_url=u.get("pfp"),
+                    relationship_type="follower",
+                    scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                ))
+        except Exception as e:
+            self.logger.warning(f"Error scraping Facebook followers for {target}: {e}")
+            
+        return followers_list
+
+    def scrape_following(self, target: str, page=None, max_following: int = 50) -> List[UserNetworkItem]:
+        """Scrape following/friends for Facebook target up to max_following."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[UserNetworkItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_following(target, page=p, max_following=max_following)
+            try:
+                target_clean = target.strip().rstrip("/")
+                f_url = f"https://www.facebook.com/{target_clean}/following" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=following"
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f_url, page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping Facebook following for {target}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping up to {max_following} following/friends for Facebook target: {target}...")
+        target_clean = target.strip().rstrip("/")
+        following_url = f"https://www.facebook.com/{target_clean}/following" if not target_clean.startswith("profile.php") else f"https://www.facebook.com/{target_clean}&sk=following"
+        following_list: List[UserNetworkItem] = []
+        try:
+            page.goto(following_url, wait_until="domcontentloaded", timeout=15000)
+            page.wait_for_timeout(2500)
+            
+            js_extract = """
+            (args) => {
+                const maxLimit = args.maxLimit;
+                const targetName = (args.target || "").toLowerCase();
+                const results = [];
+                const reservedHandles = new Set([
+                    'profile.php', 'friends', 'followers', 'following', 'about', 'photos',
+                    'videos', 'groups', 'pages', 'watch', 'reel', 'reels', 'events',
+                    'marketplace', 'gaming', 'stories', 'settings', 'messages', 'help',
+                    'notifications', 'bookmarks', 'login', 'recover', 'checkpoint', 'policies',
+                    'allactivity', 'privacy', 'ad_preferences', 'home.php'
+                ]);
+
+                const candidateLinks = document.querySelectorAll('div[data-pagelet*="ProfileAppSection"] a[role="link"], div[role="main"] a[role="link"]');
+                candidateLinks.forEach(linkEl => {
+                    if (results.length >= maxLimit) return;
+                    const href = linkEl.getAttribute('href') || "";
+                    if (!href) return;
+
+                    let username = "";
+                    let userId = "";
+
+                    // Case 1: profile.php?id=12345678
+                    const idMatch = href.match(/profile\\.php\\?id=(\\d+)/i) || href.match(/[?&]id=(\\d+)/i);
+                    if (idMatch && idMatch[1]) {
+                        userId = idMatch[1];
+                        username = idMatch[1];
+                    } else {
+                        // Case 2: vanity handle
+                        try {
+                            let clean = href.replace(/^https?:\\/\\/(www\\.|m\\.)?facebook\\.com\\/?/i, '');
+                            clean = clean.split('?')[0].split('#')[0].replace(/^\\/+|\\/+$/g, '');
+                            const firstPart = clean.split('/')[0];
+                            if (firstPart && !reservedHandles.has(firstPart.toLowerCase()) && firstPart.toLowerCase() !== targetName) {
+                                username = firstPart;
+                                userId = firstPart;
+                            }
+                        } catch (e) {}
+                    }
+
+                    if (!username) return;
+
+                    // Extract full name
+                    let name = linkEl.textContent?.trim() || "";
+                    const card = linkEl.closest('div[role="listitem"]') || linkEl.closest('div.x1rg5ohu') || linkEl.parentElement;
+                    if ((!name || name.length < 2 || name.includes("Facebook")) && card) {
+                        const headingOrSpan = card.querySelector('span[dir="auto"], strong, h3, h4');
+                        if (headingOrSpan) {
+                            name = headingOrSpan.textContent?.trim() || "";
+                        }
+                    }
+
+                    if (name && /^(Follow|Following|Add Friend|Remove|Message|Mutual friends|\\d+\\s+mutual|Friends)$/i.test(name)) {
+                        name = username;
+                    }
+
+                    // Extract avatar
+                    let pfp = "";
+                    const imgEl = linkEl.querySelector('img') || card?.querySelector('img');
+                    if (imgEl) {
+                        pfp = imgEl.getAttribute('src') || "";
+                    }
+
+                    if (!results.some(r => r.username.toLowerCase() === username.toLowerCase())) {
+                        results.push({
+                            username: username,
+                            userId: userId || username,
+                            fullName: name || username,
+                            pfp: pfp
+                        });
+                    }
+                });
+                return results;
+            }
+            """
+            
+            raw_items_dict = {}
+            scroll_rounds = max(2, min(12, (max_following + 7) // 8))
+            for r in range(scroll_rounds):
+                batch = page.evaluate(js_extract, {"maxLimit": max_following, "target": target_clean}) or []
+                for item in batch:
+                    u_key = item.get("username", "").strip().lower()
+                    if u_key and u_key not in raw_items_dict:
+                        raw_items_dict[u_key] = item
+                if len(raw_items_dict) >= max_following:
+                    break
+                page.evaluate("window.scrollBy(0, 1500)")
+                page.wait_for_timeout(1200)
+
+            self.logger.info(f"Found {len(raw_items_dict)} following profiles for {target}")
+            for u in list(raw_items_dict.values())[:max_following]:
+                following_list.append(UserNetworkItem(
+                    user_id=str(u.get("userId") or u.get("username")),
+                    username=str(u.get("username")),
+                    full_name=u.get("fullName") or u.get("username"),
+                    profile_pic_url=u.get("pfp"),
+                    relationship_type="following",
+                    scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                ))
+        except Exception as e:
+            self.logger.warning(f"Error scraping Facebook following for {target}: {e}")
+            
+        return following_list
+

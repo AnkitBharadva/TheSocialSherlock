@@ -43,6 +43,15 @@ async def lifespan(app: FastAPI):
         print(f"  [WARN] Qdrant init failed: {e}")
         print("         Make sure Qdrant is running and QDRANT_URL is correct")
 
+    # 2b. Initialize FalkorDB graph
+    try:
+        from app.db.falkordb_client import falkordb_client
+        fstats = falkordb_client.get_graph_stats()
+        print(f"  [OK] FalkorDB graph ready -- Nodes/Edges: {fstats['users']} users, {fstats['posts']} posts, {fstats['edges']} edges")
+    except Exception as e:
+        print(f"  [WARN] FalkorDB init failed: {e}")
+        print("         Make sure FalkorDB container is running on port 6379")
+
     # 3. Create default superuser if none exist
     try:
         from app.db.database import AsyncSessionLocal
@@ -90,6 +99,14 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         print(f"  [WARN] Scheduler failed to start: {e}")
 
+    # 6. Start continuous streaming daemon
+    try:
+        from app.services.streaming_daemon import streaming_daemon
+        await streaming_daemon.start(poll_interval_seconds=900)
+        print("  [OK] Continuous streaming daemon active (polling priority feeds every 15 min)")
+    except Exception as e:
+        print(f"  [WARN] Streaming daemon failed to start: {e}")
+
     print("=" * 60)
     print(f"  [*] Admin Panel: http://localhost:{config.APP_PORT}")
     print(f"  [*] API Docs:    http://localhost:{config.APP_PORT}/docs")
@@ -98,6 +115,12 @@ async def lifespan(app: FastAPI):
     yield  # App runs here
 
     # Shutdown
+    try:
+        from app.services.streaming_daemon import streaming_daemon
+        await streaming_daemon.stop()
+    except Exception:
+        pass
+
     try:
         from app.scheduler import stop_scheduler
         stop_scheduler()
@@ -142,10 +165,14 @@ async def add_security_headers(request: Request, call_next):
 from app.admin.routes import router as admin_router
 from app.chatbot.routes import router as chat_router
 from app.services.investigate import router as investigate_router
+from app.services.trends_routes import router as trends_router
+from app.services.analytics_routes import router as analytics_router
 
 app.include_router(admin_router)
 app.include_router(chat_router)
 app.include_router(investigate_router)
+app.include_router(trends_router)
+app.include_router(analytics_router)
 
 
 # ─── Health Check ─────────────────────────────────────────────────────────────
@@ -173,6 +200,15 @@ async def health_check():
         checks["services"]["qdrant"] = info.get("status", "unknown")
     except Exception as e:
         checks["services"]["qdrant"] = f"error: {str(e)}"
+        checks["status"] = "degraded"
+
+    # Check FalkorDB
+    try:
+        from app.db.falkordb_client import falkordb_client
+        fstats = falkordb_client.get_graph_stats()
+        checks["services"]["falkordb"] = f"connected ({fstats['users']} users, {fstats['posts']} posts, {fstats['edges']} edges)"
+    except Exception as e:
+        checks["services"]["falkordb"] = f"error: {str(e)}"
         checks["status"] = "degraded"
 
     # Check LLM

@@ -5,9 +5,11 @@ Dual-profile: Laptop (4GB VRAM) vs Workstation (48GB VRAM) via env overrides.
 """
 import os
 from pathlib import Path
+from dotenv import load_dotenv
 
-# ─── Base Paths ───────────────────────────────────────────────────────────────
+# ─── Base Paths & Environment ────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent
+load_dotenv(BASE_DIR / ".env")
 OUTPUT_DIR = os.getenv("OUTPUT_DIR", str(BASE_DIR / "output"))
 
 # ─── Local LLM (LM Studio / vLLM) ────────────────────────────────────────────
@@ -17,8 +19,10 @@ LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://127.0.0.1:1234/v1")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "lm-studio")
 LLM_PIPELINE_MODEL = os.getenv("LLM_PIPELINE_MODEL", "qwen/qwen3.5-9b")
 LLM_CHAT_MODEL = os.getenv("LLM_CHAT_MODEL", "qwen/qwen3.5-9b")
-LLM_TEMPERATURE = float(os.getenv("LLM_TEMPERATURE", "0.3"))
-LLM_MAX_TOKENS = int(os.getenv("LLM_MAX_TOKENS", "4096"))
+# ─── Groq Cloud LPU (High-Speed Master Trend Synthesis) ─────────────────────
+GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
+GROQ_BASE_URL = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
+GROQ_MODEL = os.getenv("GROQ_MODEL", "qwen/qwen3.8-27b")
 
 # ─── PostgreSQL (Central Intelligence Vault) ─────────────────────────────────
 DATABASE_URL = os.getenv(
@@ -67,6 +71,11 @@ YOUTUBE_API_KEY = os.getenv("YOUTUBE_API_KEY", "")
 INSTAGRAM_SESSION_ID = os.getenv("INSTAGRAM_SESSION_ID", "")
 FACEBOOK_C_USER = os.getenv("FACEBOOK_C_USER", "")
 FACEBOOK_XS = os.getenv("FACEBOOK_XS", "")
+
+# ─── FalkorDB (Graph Intelligence Engine) ────────────────────────────────────
+FALKORDB_HOST = os.getenv("FALKORDB_HOST", "localhost")
+FALKORDB_PORT = int(os.getenv("FALKORDB_PORT", "6379"))
+FALKORDB_GRAPH_NAME = os.getenv("FALKORDB_GRAPH_NAME", "social_sherlock")
 
 # ─── FastAPI ──────────────────────────────────────────────────────────────────
 APP_HOST = os.getenv("APP_HOST", "0.0.0.0")

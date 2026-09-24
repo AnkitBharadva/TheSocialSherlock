@@ -16,10 +16,18 @@ const state = {
     viewMode: 'unified',        // 'unified' | 'split'
     activeLogFilter: 'ALL',     // ALL | INFO | WARNING | ERROR
     autoScroll: true,
+    userScrolledUp: false,
     startTime: null,
     fleetTimer: null,
     fleetSyncInterval: null,
     leaseInterval: null,
+    // Throughput & Lag Optimization State
+    pendingLogQueue: [],        // Batched incoming log items waiting for RAF
+    logRafScheduled: false,     // Flag for requestAnimationFrame throttling
+    maxTerminalDomLines: 400,   // Sliding window cap for #log-feed DOM nodes
+    fleetDeckDebounceTimer: null,
+    fleetTelemetryDebounceTimer: null,
+    lastFleetStateChecksum: null,
 };
 
 // ══════════════════════════════════════════════════════
@@ -27,6 +35,11 @@ const state = {
 // ══════════════════════════════════════════════════════
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => document.querySelectorAll(sel);
+
+function isAtBottom(container, threshold = 45) {
+    if (!container) return true;
+    return (container.scrollHeight - container.scrollTop - container.clientHeight) <= threshold;
+}
 
 let elements = {};
 
@@ -88,10 +101,15 @@ function cacheDom() {
         cookieLeasesContainer: $('#cookie-leases-container'),
         cookiePoolRefresh: $('#cookie-pool-refresh'),
 
-        // Data Vault
+        // Data Vault & Global FTS5 Search
         vaultSearchInput: $('#vault-search-input'),
         dataTree: $('#data-tree'),
         dataMainContent: $('#data-main-content'),
+        globalFtsInput: $('#global-fts-input'),
+        globalFtsPlatform: $('#global-fts-platform'),
+        btnGlobalFtsSearch: $('#btn-global-fts-search'),
+        btnGlobalFtsClear: $('#btn-global-fts-clear'),
+        vaultEntityChips: $('#vault-entity-chips'),
 
         // Proxy Hub
         proxyTable: $('#proxy-table'),
@@ -111,6 +129,21 @@ function cacheDom() {
         cookieFileInput: $('#cookie-file-input'),
         btnUploadCookie: $('#btn-upload-cookie'),
         cookieTable: $('#cookie-table'),
+
+        // Network Intelligence Graph
+        networkGraphTab: $('#network-graph-tab'),
+        graphPlatformFilter: $('#graph-platform-filter'),
+        graphToggleEntities: $('#graph-toggle-entities'),
+        graphTogglePhysics: $('#graph-toggle-physics'),
+        btnRefreshGraph: $('#btn-refresh-graph'),
+        btnFitGraph: $('#btn-fit-graph'),
+        visNetworkCanvas: $('#vis-network-canvas'),
+        visGraphLoading: $('#vis-graph-loading'),
+        graphStatNodes: $('#graph-stat-nodes'),
+        graphStatEdges: $('#graph-stat-edges'),
+        graphStatTargets: $('#graph-stat-targets'),
+        graphStatBridges: $('#graph-stat-bridges'),
+        graphInspectorBody: $('#graph-inspector-body'),
 
         // Auto-Sync Hub
         autoSyncStatusBadge: $('#auto-sync-status-badge'),
@@ -153,6 +186,7 @@ function init() {
     setupCookieManager();
     setupCookieLeaseVisualizer();
     setupAutoSyncHub();
+    setupNetworkGraph();
     setupKeyboardShortcuts();
     loadCookiesForDropdown();
     loadProxiesForDropdown();
@@ -163,6 +197,7 @@ function init() {
     loadDataTree();
     loadProxyTable();
     loadCookieTable();
+    initTelemetryUI();
 
     // Adapt cross-nav links to current host
     const currentHost = window.location.hostname || '127.0.0.1';
@@ -174,9 +209,21 @@ function init() {
         } catch {}
     });
 
-    // Start background sync loop for active fleet missions
+    // Start background sync loop for active fleet missions with Page Visibility throttling
     if (state.fleetSyncInterval) clearInterval(state.fleetSyncInterval);
     state.fleetSyncInterval = setInterval(syncFleetJobs, 3000);
+
+    document.addEventListener('visibilitychange', () => {
+        if (state.fleetSyncInterval) clearInterval(state.fleetSyncInterval);
+        if (document.hidden) {
+            // Tab is in background: throttle polling to 15s to reduce CPU and network overhead
+            state.fleetSyncInterval = setInterval(syncFleetJobs, 15000);
+        } else {
+            // Tab is active again: instantly sync and resume 3s interval
+            syncFleetJobs();
+            state.fleetSyncInterval = setInterval(syncFleetJobs, 3000);
+        }
+    });
 }
 
 // ══════════════════════════════════════════════════════
@@ -200,13 +247,14 @@ function setupKeyboardShortcuts() {
             return;
         }
 
-        // Tab shortcuts 1-5
+        // Tab shortcuts 1-6
         const tabKeys = {
             '1': 'scrape-panel',
             '2': 'data-browser',
-            '3': 'auto-sync-hub',
-            '4': 'proxy-hub',
-            '5': 'cookie-manager'
+            '3': 'network-graph-tab',
+            '4': 'auto-sync-hub',
+            '5': 'proxy-hub',
+            '6': 'cookie-manager'
         };
 
         if (tabKeys[e.key]) {
@@ -234,6 +282,7 @@ function setupTabs() {
             }
 
             if (tabId === 'data-browser') loadDataTree();
+            if (tabId === 'network-graph-tab') loadNetworkGraph();
             if (tabId === 'auto-sync-hub') loadAutoSyncHub();
             if (tabId === 'proxy-hub') loadProxyTable();
             if (tabId === 'cookie-manager') loadCookieTable();
@@ -348,10 +397,19 @@ function setupForm() {
 }
 
 async function launchScrapeMission() {
+    const btn = elements.btnStart;
+    if (btn && btn.disabled) return;
+
     const targetVal = elements.target.value.trim();
     if (!targetVal) {
         showToast('Please enter target handle(s), channel(s), or URL(s)', 'error');
         return;
+    }
+
+    const origBtnHtml = btn ? btn.innerHTML : '';
+    if (btn) {
+        btn.disabled = true;
+        btn.innerHTML = '<span style="display:inline-block; animation:spin 1s linear infinite; margin-right:6px;">⟳</span> Launching Mission...';
     }
 
     const platform = elements.platformInput.value || 'instagram';
@@ -429,6 +487,11 @@ async function launchScrapeMission() {
 
     } catch (err) {
         showToast(`Network error: ${err.message}`, 'error');
+    } finally {
+        if (btn) {
+            btn.disabled = false;
+            btn.innerHTML = origBtnHtml;
+        }
     }
 }
 
@@ -633,6 +696,14 @@ async function syncFleetJobs() {
             }
         });
 
+        // State diffing: avoid expensive DOM teardown & rebuild if jobs/counts didn't change
+        const checksum = running.map(j => `${j.job_id}:${j.status}:${j.stats?.posts_scraped || 0}:${j.stats?.comments_scraped || 0}`).join('|')
+            + '::' + finished.map(j => `${j.job_id}:${j.status}`).join('|');
+        if (checksum === state.lastFleetStateChecksum) {
+            return;
+        }
+        state.lastFleetStateChecksum = checksum;
+
         renderFleetDeck();
         renderTerminalTabs();
         updateFleetTelemetry();
@@ -675,6 +746,22 @@ function connectJobWebSocket(jobId) {
     };
 }
 
+function scheduleFleetDeckRender() {
+    if (state.fleetDeckDebounceTimer) return;
+    state.fleetDeckDebounceTimer = setTimeout(() => {
+        state.fleetDeckDebounceTimer = null;
+        renderFleetDeck();
+    }, 350);
+}
+
+function scheduleFleetTelemetryUpdate() {
+    if (state.fleetTelemetryDebounceTimer) return;
+    state.fleetTelemetryDebounceTimer = setTimeout(() => {
+        state.fleetTelemetryDebounceTimer = null;
+        updateFleetTelemetry();
+    }, 250);
+}
+
 function handleJobWsMessage(jobId, msg) {
     const job = state.jobs.get(jobId);
     const platformName = job ? job.platform : '';
@@ -701,28 +788,18 @@ function handleJobWsMessage(jobId, msg) {
         state.fleetLogs.push(logItem);
         if (state.fleetLogs.length > 3000) state.fleetLogs.shift();
 
-        // Update stats
+        // Update stats (debounced so rapid logs don't trigger constant layout reflows)
         if (msg.stats && job) {
             job.stats = msg.stats;
-            updateFleetTelemetry();
-            renderFleetDeck();
+            scheduleFleetTelemetryUpdate();
+            scheduleFleetDeckRender();
         }
 
-        // Render to unified DOM if focused or viewing all
-        if (state.viewMode === 'unified') {
-            if (state.selectedJobId === 'all' || state.selectedJobId === jobId) {
-                if (state.activeLogFilter === 'ALL' || state.activeLogFilter === logItem.level) {
-                    appendLogDom(logItem, elements.logFeed);
-                }
-            }
-        } else if (state.viewMode === 'split') {
-            // Append directly to specific split card feed
-            const splitFeed = document.getElementById(`split-feed-${jobId}`);
-            if (splitFeed) {
-                if (state.activeLogFilter === 'ALL' || state.activeLogFilter === logItem.level) {
-                    appendLogDom(logItem, splitFeed);
-                }
-            }
+        // Queue log item for high-performance batched rendering via requestAnimationFrame
+        state.pendingLogQueue.push({ jobId, logItem });
+        if (!state.logRafScheduled) {
+            state.logRafScheduled = true;
+            requestAnimationFrame(flushPendingLogs);
         }
 
     } else if (msg.type === 'complete') {
@@ -730,6 +807,8 @@ function handleJobWsMessage(jobId, msg) {
             job.status = msg.status || 'completed';
             if (msg.stats) job.stats = msg.stats;
         }
+        if (state.fleetDeckDebounceTimer) { clearTimeout(state.fleetDeckDebounceTimer); state.fleetDeckDebounceTimer = null; }
+        if (state.fleetTelemetryDebounceTimer) { clearTimeout(state.fleetTelemetryDebounceTimer); state.fleetTelemetryDebounceTimer = null; }
         renderFleetDeck();
         updateFleetTelemetry();
         renderTerminalTabs();
@@ -764,14 +843,60 @@ function setupLogs() {
         });
     }
 
+    if (elements.logFeed) {
+        // Create resume scroll button if needed
+        let resumeBtn = $('#btn-resume-scroll');
+        if (!resumeBtn && elements.logFeed.parentElement) {
+            resumeBtn = document.createElement('button');
+            resumeBtn.id = 'btn-resume-scroll';
+            resumeBtn.type = 'button';
+            resumeBtn.className = 'log-resume-scroll-btn hidden';
+            resumeBtn.innerHTML = `
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <line x1="12" y1="5" x2="12" y2="19"></line>
+                    <polyline points="19 12 12 19 5 12"></polyline>
+                </svg>
+                Auto-scroll paused (Click to jump to bottom)
+            `;
+            elements.logFeed.parentElement.appendChild(resumeBtn);
+            resumeBtn.addEventListener('click', () => {
+                state.userScrolledUp = false;
+                resumeBtn.classList.add('hidden');
+                elements.logFeed.scrollTo({ top: elements.logFeed.scrollHeight, behavior: 'smooth' });
+            });
+        }
+        elements.btnResumeScroll = resumeBtn;
+
+        elements.logFeed.addEventListener('scroll', () => {
+            if (!state.autoScroll) return;
+            const atBottom = isAtBottom(elements.logFeed, 45);
+            if (!atBottom) {
+                state.userScrolledUp = true;
+                if (elements.btnResumeScroll) elements.btnResumeScroll.classList.remove('hidden');
+            } else {
+                state.userScrolledUp = false;
+                if (elements.btnResumeScroll) elements.btnResumeScroll.classList.add('hidden');
+            }
+        });
+    }
+
     if (elements.autoScrollChk) {
         elements.autoScrollChk.addEventListener('change', (e) => {
             state.autoScroll = e.target.checked;
+            if (state.autoScroll) {
+                state.userScrolledUp = false;
+                if (elements.btnResumeScroll) elements.btnResumeScroll.classList.add('hidden');
+                if (elements.logFeed) elements.logFeed.scrollTop = elements.logFeed.scrollHeight;
+            } else {
+                if (elements.btnResumeScroll) elements.btnResumeScroll.classList.add('hidden');
+            }
         });
     }
 
     if (elements.btnClearLogs) {
         elements.btnClearLogs.addEventListener('click', () => {
+            state.userScrolledUp = false;
+            if (elements.btnResumeScroll) elements.btnResumeScroll.classList.add('hidden');
             if (state.viewMode === 'split') {
                 state.jobLogs.clear();
                 renderSplitTerminals();
@@ -905,17 +1030,14 @@ window.focusJobTab = async function(jobId) {
     }
 
     renderCurrentTerminalLogs();
-
-    // Smooth scroll down to terminal feed so operator immediately sees the logs
-    if (elements.logFeed) {
-        elements.logFeed.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
 };
 
 function renderCurrentTerminalLogs() {
     const feed = elements.logFeed;
     if (!feed) return;
     feed.innerHTML = '';
+    state.userScrolledUp = false;
+    if (elements.btnResumeScroll) elements.btnResumeScroll.classList.add('hidden');
 
     if (state.selectedJobId !== 'all') {
         const job = state.jobs.get(state.selectedJobId);
@@ -951,7 +1073,25 @@ function renderCurrentTerminalLogs() {
         return;
     }
 
-    filtered.forEach(logItem => appendLogDom(logItem, feed));
+    const maxInitial = 250;
+    const toRender = filtered.slice(-maxInitial);
+    const frag = document.createDocumentFragment();
+
+    if (filtered.length > maxInitial) {
+        const notice = document.createElement('div');
+        notice.className = 'truncated-log-badge';
+        notice.textContent = `Showing latest ${maxInitial} of ${filtered.length} logs in active buffer (click 'Copy' for full export)`;
+        frag.appendChild(notice);
+    }
+
+    for (let i = 0; i < toRender.length; i++) {
+        frag.appendChild(createLogLineElement(toRender[i], feed));
+    }
+    feed.appendChild(frag);
+
+    if (state.autoScroll) {
+        feed.scrollTop = feed.scrollHeight;
+    }
 }
 
 function renderSplitTerminals() {
@@ -978,7 +1118,7 @@ function renderSplitTerminals() {
                         <span style="color:var(--text-secondary);">#${escapeHtml(job.job_id)} (@${escapeHtml(targetStr)})</span>
                     </div>
                     <div style="display:flex; gap:6px;">
-                        ${isRunning ? `<button type="button" class="btn btn-secondary btn-small" style="padding:1px 6px; font-size:0.68rem; color:var(--accent-rose);" onclick="stopMission('${escapeJs(job.job_id)}')">Stop</button>` : ''}
+                        ${isRunning ? `<button type="button" class="btn btn-secondary btn-small" style="padding:1px 6px; font-size:0.68rem; color:var(--accent-rose);" onclick="event.stopPropagation(); stopMission('${escapeJs(job.job_id)}')">Stop</button>` : ''}
                     </div>
                 </div>
                 <div id="split-feed-${escapeHtml(job.job_id)}" class="split-term-feed"></div>
@@ -986,7 +1126,7 @@ function renderSplitTerminals() {
         `;
     }).join('');
 
-    // Populate each split feed with its buffered logs
+    // Populate each split feed with its buffered logs (capped at 60 items)
     displayedJobs.forEach(job => {
         const feedEl = document.getElementById(`split-feed-${job.job_id}`);
         if (feedEl) {
@@ -995,14 +1135,20 @@ function renderSplitTerminals() {
                 ? jLogs
                 : jLogs.filter(l => l.level === state.activeLogFilter);
 
-            filtered.forEach(logItem => appendLogDom(logItem, feedEl));
+            const frag = document.createDocumentFragment();
+            const toRender = filtered.slice(-60);
+            for (let i = 0; i < toRender.length; i++) {
+                frag.appendChild(createLogLineElement(toRender[i], feedEl));
+            }
+            feedEl.appendChild(frag);
+            if (state.autoScroll) {
+                feedEl.scrollTop = feedEl.scrollHeight;
+            }
         }
     });
 }
 
-function appendLogDom(logItem, container) {
-    if (!container) return;
-
+function createLogLineElement(logItem, container) {
     const line = document.createElement('div');
     line.className = 'log-line';
 
@@ -1024,11 +1170,93 @@ function appendLogDom(logItem, container) {
         ${platformPill}
         <span class="log-msg ${logItem.level.toLowerCase()}">${escapeHtml(logItem.message)}</span>
     `;
+    return line;
+}
 
+function flushPendingLogs() {
+    state.logRafScheduled = false;
+    if (!state.pendingLogQueue.length) return;
+
+    const items = state.pendingLogQueue;
+    state.pendingLogQueue = [];
+
+    if (state.viewMode === 'unified' && elements.logFeed) {
+        const frag = document.createDocumentFragment();
+        let appendedCount = 0;
+
+        for (let i = 0; i < items.length; i++) {
+            const { logItem, jobId } = items[i];
+            if (state.selectedJobId === 'all' || state.selectedJobId === jobId) {
+                if (state.activeLogFilter === 'ALL' || state.activeLogFilter === logItem.level) {
+                    frag.appendChild(createLogLineElement(logItem, elements.logFeed));
+                    appendedCount++;
+                }
+            }
+        }
+
+        if (appendedCount > 0) {
+            elements.logFeed.appendChild(frag);
+
+            // Trim DOM to maxTerminalDomLines (sliding window)
+            while (elements.logFeed.children.length > state.maxTerminalDomLines) {
+                elements.logFeed.removeChild(elements.logFeed.firstElementChild);
+            }
+
+            if (state.autoScroll && !state.userScrolledUp) {
+                elements.logFeed.scrollTop = elements.logFeed.scrollHeight;
+            }
+        }
+    } else if (state.viewMode === 'split') {
+        const byJob = new Map();
+        for (let i = 0; i < items.length; i++) {
+            const { logItem, jobId } = items[i];
+            if (!byJob.has(jobId)) byJob.set(jobId, []);
+            byJob.get(jobId).push(logItem);
+        }
+
+        byJob.forEach((jobLogs, jobId) => {
+            const feed = document.getElementById(`split-feed-${jobId}`);
+            if (!feed) return;
+            const frag = document.createDocumentFragment();
+            let count = 0;
+            for (let j = 0; j < jobLogs.length; j++) {
+                const item = jobLogs[j];
+                if (state.activeLogFilter === 'ALL' || state.activeLogFilter === item.level) {
+                    frag.appendChild(createLogLineElement(item, feed));
+                    count++;
+                }
+            }
+            if (count > 0) {
+                feed.appendChild(frag);
+                while (feed.children.length > 100) {
+                    feed.removeChild(feed.firstElementChild);
+                }
+                if (state.autoScroll && isAtBottom(feed, 45)) {
+                    feed.scrollTop = feed.scrollHeight;
+                }
+            }
+        });
+    }
+}
+
+function appendLogDom(logItem, container) {
+    if (!container) return;
+    const line = createLogLineElement(logItem, container);
     container.appendChild(line);
 
+    const limit = (container === elements.logFeed) ? state.maxTerminalDomLines : 100;
+    while (container.children.length > limit) {
+        container.removeChild(container.firstElementChild);
+    }
+
     if (state.autoScroll) {
-        container.scrollTop = container.scrollHeight;
+        if (container === elements.logFeed) {
+            if (!state.userScrolledUp) {
+                container.scrollTop = container.scrollHeight;
+            }
+        } else if (isAtBottom(container, 45)) {
+            container.scrollTop = container.scrollHeight;
+        }
     }
 }
 
@@ -1036,6 +1264,149 @@ function appendLogDom(logItem, container) {
 // Data Vault / Browser
 // ══════════════════════════════════════════════════════
 function setupDataVault() {
+    // Global FTS5 & Entity Search bindings
+    let currentEntityFilter = '';
+
+    if (elements.btnGlobalFtsSearch) {
+        elements.btnGlobalFtsSearch.addEventListener('click', () => {
+            triggerGlobalVaultSearch();
+        });
+    }
+
+    if (elements.globalFtsInput) {
+        elements.globalFtsInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                triggerGlobalVaultSearch();
+            }
+        });
+    }
+
+    if (elements.btnGlobalFtsClear) {
+        elements.btnGlobalFtsClear.addEventListener('click', () => {
+            if (elements.globalFtsInput) elements.globalFtsInput.value = '';
+            if (elements.globalFtsPlatform) elements.globalFtsPlatform.value = '';
+            currentEntityFilter = '';
+            elements.vaultEntityChips?.querySelectorAll('.entity-filter-chip').forEach(c => {
+                c.classList.toggle('active', c.dataset.entity === '');
+            });
+            if (elements.dataMainContent) {
+                elements.dataMainContent.innerHTML = `
+                    <div class="placeholder-view">
+                        <svg class="placeholder-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+                        <h3>Select an Archive Target</h3>
+                        <p>Choose a scraped profile or hashtag from the sidebar, or run a search above.</p>
+                    </div>
+                `;
+            }
+        });
+    }
+
+    if (elements.vaultEntityChips) {
+        elements.vaultEntityChips.addEventListener('click', (e) => {
+            const chip = e.target.closest('.entity-filter-chip');
+            if (!chip) return;
+            elements.vaultEntityChips.querySelectorAll('.entity-filter-chip').forEach(c => c.classList.remove('active'));
+            chip.classList.add('active');
+            currentEntityFilter = chip.dataset.entity || '';
+            triggerGlobalVaultSearch();
+        });
+    }
+
+    async function triggerGlobalVaultSearch() {
+        const query = elements.globalFtsInput?.value.trim() || '';
+        const platform = elements.globalFtsPlatform?.value || '';
+        const entityType = currentEntityFilter;
+
+        if (!query && !entityType && !platform) {
+            return;
+        }
+
+        if (!elements.dataMainContent) return;
+        elements.dataMainContent.innerHTML = `
+            <div class="placeholder-view" style="padding: 40px;">
+                <div class="spinner" style="margin: 0 auto 12px; width: 28px; height: 28px; border: 3px solid rgba(56, 189, 248, 0.2); border-top-color: var(--accent-cyan); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+                <p>Searching cross-platform FTS5 vault archives...</p>
+            </div>
+        `;
+
+        try {
+            const params = new URLSearchParams();
+            if (query) params.set('q', query);
+            if (platform) params.set('platform', platform);
+            if (entityType) params.set('entity_type', entityType);
+            params.set('limit', '80');
+
+            const res = await fetch(`/api/vault/search?${params.toString()}`);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            const data = await res.json();
+            renderGlobalSearchResults(data, query, entityType);
+        } catch (err) {
+            elements.dataMainContent.innerHTML = `
+                <div class="placeholder-view" style="padding: 40px; color: var(--accent-rose);">
+                    <p>Search failed: ${escapeHtml(err.message)}</p>
+                </div>
+            `;
+        }
+    }
+
+    function renderGlobalSearchResults(data, query, entityType) {
+        if (!elements.dataMainContent) return;
+        const total = data.total || 0;
+        const results = data.results || [];
+
+        let headerHtml = `
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 20px; border-bottom: 1px solid var(--border-color); padding-bottom: 14px;">
+                <div>
+                    <h3 style="margin: 0; font-size: 16px; font-weight: 600;">
+                        Found <span style="color: var(--accent-cyan);">${total}</span> results
+                        ${query ? ` for <span style="color: #fff; font-family: var(--font-mono);">"${escapeHtml(query)}"</span>` : ''}
+                        ${entityType ? ` with entity <span class="badge" style="background: rgba(56, 189, 248, 0.15); color: var(--accent-cyan);">${escapeHtml(entityType)}</span>` : ''}
+                    </h3>
+                </div>
+                <span style="font-size: 11px; opacity: 0.6; font-family: var(--font-mono);">FTS5 Instant Index</span>
+            </div>
+        `;
+
+        if (results.length === 0) {
+            elements.dataMainContent.innerHTML = headerHtml + `
+                <div class="placeholder-view" style="padding: 40px;">
+                    <p>No matching evidence or posts found.</p>
+                </div>
+            `;
+            return;
+        }
+
+        let cardsHtml = '<div class="posts-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px;">';
+        for (const r of results) {
+            cardsHtml += `
+                <article class="post-card glass-card" data-platform="${escapeHtml(r.platform)}" data-target="${escapeHtml(r.target)}" data-post-id="${escapeHtml(r.post_id)}" style="cursor: pointer; padding: 14px; border: 1px solid rgba(255,255,255,0.08); transition: transform 0.2s, border-color 0.2s;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+                        <div style="display: flex; gap: 6px; align-items: center;">
+                            <span class="tree-badge badge-${escapeHtml(r.platform)}">${escapeHtml(r.platform.toUpperCase())}</span>
+                            <span style="font-size: 12px; font-weight: 600; color: var(--accent-cyan);">@${escapeHtml(r.target)}</span>
+                        </div>
+                        <span style="font-size: 10px; opacity: 0.6; font-family: var(--font-mono);">${r.posted_at ? escapeHtml(r.posted_at.split('T')[0]) : ''}</span>
+                    </div>
+                    <div class="post-caption" style="font-size: 12px; line-height: 1.5; margin-bottom: 10px; max-height: 75px; overflow: hidden;">
+                        ${r.snippet || escapeHtml(r.caption || '')}
+                    </div>
+                    ${r.entities ? `
+                        <div style="font-size: 10px; font-family: var(--font-mono); color: var(--accent-amber); background: rgba(245, 158, 11, 0.1); padding: 4px 6px; border-radius: 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin-bottom: 8px;">
+                            ${escapeHtml(r.entities)}
+                        </div>
+                    ` : ''}
+                    <div style="font-size: 10px; opacity: 0.5; font-family: var(--font-mono);">
+                        ID: ${escapeHtml(r.post_id)} &bull; Click to open &rarr;
+                    </div>
+                </article>
+            `;
+        }
+        cardsHtml += '</div>';
+
+        elements.dataMainContent.innerHTML = headerHtml + cardsHtml;
+    }
+
     if (elements.vaultSearchInput) {
         elements.vaultSearchInput.addEventListener('input', (e) => {
             const query = e.target.value.toLowerCase().trim();
@@ -1135,6 +1506,8 @@ async function loadDataTree() {
                 for (const t of targets) {
                     const targetEl = document.createElement('div');
                     targetEl.className = 'tree-item';
+                    targetEl.dataset.platform = platform;
+                    targetEl.dataset.target = t.name;
                     const rawDisplayName = t.display_name || (t.type === 'profile' ? `@${t.name}` : `#${t.name}`);
                     targetEl.innerHTML = `
                         <span>${escapeHtml(rawDisplayName)}</span>
@@ -1165,6 +1538,15 @@ async function loadTargetView(platform, targetInfo) {
     window.loadTargetView = loadTargetView;
     const content = elements.dataMainContent;
     content.innerHTML = '<div class="placeholder-view"><svg class="placeholder-icon" style="animation:beacon-pulse 1s infinite;" viewBox="0 0 24 24" fill="none" stroke="currentColor"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><p>Fetching archive data...</p></div>';
+
+    // Synchronize active tree item
+    $$('.tree-item').forEach(el => {
+        if (el.dataset.platform === platform && el.dataset.target === targetInfo.name) {
+            el.classList.add('active');
+        } else {
+            el.classList.remove('active');
+        }
+    });
 
     try {
         let profileHtml = '';
@@ -1255,23 +1637,33 @@ async function loadTargetView(platform, targetInfo) {
             const totalNet = (flwData?.count || 0) + (flgData?.count || 0);
 
             if (totalNet > 0) {
+                const allNetUsers = [...(flwData?.users || []), ...(flgData?.users || [])];
                 networkHtml = `
                     <div class="target-profile-card" style="margin-top:14px;">
                         <h3 style="font-size:0.92rem; font-weight:700; color:var(--accent-emerald); margin-bottom:10px; display:flex; align-items:center; gap:8px;">
                             👥 Network Dossiers (Followers: ${flwData?.count || 0} | Following: ${flgData?.count || 0})
                         </h3>
-                        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(200px, 1fr)); gap:10px; max-height:280px; overflow-y:auto; padding-right:4px;">
-                            ${(flwData?.users || []).slice(0, 30).map(u => `
+                        <div style="display:grid; grid-template-columns:repeat(auto-fill, minmax(220px, 1fr)); gap:10px; max-height:280px; overflow-y:auto; padding-right:4px;">
+                            ${allNetUsers.slice(0, 40).map(u => {
+                                const rawUname = (u.username || '').trim();
+                                const userHandle = rawUname ? `@${escapeHtml(rawUname)}` : escapeHtml(u.full_name || u.user_id || 'anonymous');
+                                const displayName = escapeHtml(u.full_name || u.username || 'User');
+                                const relBadge = u.relationship_type === 'following' ? 'Following' : 'Follower';
+                                return `
                                 <div style="display:flex; align-items:center; gap:8px; background:rgba(0,0,0,0.3); padding:6px 10px; border-radius:6px; border:1px solid var(--border-subtle);">
                                     <div style="width:32px; height:32px; border-radius:50%; overflow:hidden; background:rgba(255,255,255,0.1); flex-shrink:0;">
                                         ${u.profile_pic_url ? `<img src="${u.profile_pic_url}" style="width:100%; height:100%; object-fit:cover;" onerror="this.style.display='none'">` : ''}
                                     </div>
-                                    <div style="overflow:hidden;">
-                                        <div style="font-size:0.75rem; font-weight:700; color:var(--text-primary); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">@${escapeHtml(u.username || '')}</div>
-                                        <div style="font-size:0.65rem; color:var(--text-dim);">${escapeHtml(u.full_name || 'Follower')}</div>
+                                    <div style="overflow:hidden; flex-grow:1;">
+                                        <div style="display:flex; justify-content:space-between; align-items:center; gap:4px;">
+                                            <div style="font-size:0.75rem; font-weight:700; color:var(--text-primary); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${userHandle}</div>
+                                            <span style="font-size:0.58rem; padding:1px 4px; border-radius:3px; background:rgba(255,255,255,0.06); color:var(--text-dim); flex-shrink:0;">${relBadge}</span>
+                                        </div>
+                                        <div style="font-size:0.65rem; color:var(--text-dim); text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">${displayName}</div>
                                     </div>
                                 </div>
-                            `).join('')}
+                                `;
+                            }).join('')}
                         </div>
                     </div>
                 `;
@@ -1281,15 +1673,53 @@ async function loadTargetView(platform, targetInfo) {
         const postsResp = await fetch(`/api/data/${platform}/${targetInfo.name}/posts`);
         const posts = await postsResp.json();
 
+        window._currentVaultPosts = posts;
+        window._filteredVaultPosts = posts;
+        window._currentVaultPlatform = platform;
+        window._currentVaultTarget = targetInfo.name;
+        window._currentVaultRenderedCount = Math.min(60, posts.length);
+
         let postsHtml = '';
         if (posts.length) {
+            const initialChunk = posts.slice(0, window._currentVaultRenderedCount);
+            const hasMore = posts.length > window._currentVaultRenderedCount;
             postsHtml = `
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-top:14px;">
-                    <h3 style="font-size:0.95rem; font-weight:700;">Captured Posts (${posts.length})</h3>
+                <div class="vault-toolbar">
+                    <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                        <h3 style="font-size:0.95rem; font-weight:700; margin:0;">
+                            Captured Posts (<span id="vault-posts-count">${posts.length}</span>)
+                        </h3>
+                        <input type="text" id="vault-post-search-input" class="vault-post-search" placeholder="Filter captions / text..." oninput="filterVaultPosts()">
+                        <select id="vault-post-type-filter" class="select-control" style="padding:4px 8px; font-size:0.75rem; width:100px;" onchange="filterVaultPosts()">
+                            <option value="all">All Types</option>
+                            <option value="image">Photos</option>
+                            <option value="video">Videos</option>
+                        </select>
+                        <select id="vault-post-sort" class="select-control" style="padding:4px 8px; font-size:0.75rem; width:120px;" onchange="filterVaultPosts()">
+                            <option value="newest">Newest First</option>
+                            <option value="oldest">Oldest First</option>
+                            <option value="most_likes">Most Likes</option>
+                            <option value="most_comments">Most Comments</option>
+                        </select>
+                    </div>
+                    <div class="vault-toolbar-actions">
+                        <a href="/api/data/${encodeURIComponent(platform)}/${encodeURIComponent(targetInfo.name)}/export" download class="btn btn-secondary btn-small" style="font-size:0.74rem; display:inline-flex; align-items:center; gap:6px;">
+                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
+                            Export Full Dossier (.JSON)
+                        </a>
+                    </div>
                 </div>
                 <div class="posts-grid">
-                    ${posts.map(p => renderPostCard(p, platform, targetInfo.name)).join('')}
+                    ${initialChunk.map(p => renderPostCard(p, platform, targetInfo.name)).join('')}
                 </div>
+                ${hasMore ? `
+                    <div id="posts-load-more-container" class="load-more-container">
+                        <button type="button" class="btn-load-more" onclick="loadMoreVaultPosts()">
+                            <span>Load More Captured Posts (+30)</span>
+                            <span style="font-size:0.75rem; opacity:0.8;">(${window._currentVaultRenderedCount} of ${posts.length})</span>
+                        </button>
+                    </div>
+                ` : ''}
             `;
         } else {
             postsHtml = `
@@ -1307,10 +1737,127 @@ async function loadTargetView(platform, targetInfo) {
             ${postsHtml}
         `;
 
+        // Progressive autoload via IntersectionObserver
+        const sentinel = document.getElementById('posts-load-more-container');
+        if (sentinel && 'IntersectionObserver' in window) {
+            const obs = new IntersectionObserver((entries) => {
+                if (entries[0] && entries[0].isIntersecting) {
+                    window.loadMoreVaultPosts();
+                }
+            }, { rootMargin: '200px' });
+            obs.observe(sentinel);
+        }
+
     } catch (err) {
         content.innerHTML = `<div class="placeholder-view"><p style="color:var(--accent-rose);">Failed to load target data: ${escapeHtml(err.message)}</p></div>`;
     }
 }
+
+window.filterVaultPosts = function() {
+    if (!window._currentVaultPosts) return;
+    const searchInput = document.getElementById('vault-post-search-input');
+    const typeSelect = document.getElementById('vault-post-type-filter');
+    const sortSelect = document.getElementById('vault-post-sort');
+    const countSpan = document.getElementById('vault-posts-count');
+    const grid = document.querySelector('.posts-grid');
+    const loadMoreBox = document.getElementById('posts-load-more-container');
+
+    const query = (searchInput ? searchInput.value : '').toLowerCase().trim();
+    const typeVal = typeSelect ? typeSelect.value : 'all';
+    const sortVal = sortSelect ? sortSelect.value : 'newest';
+
+    let filtered = window._currentVaultPosts.slice();
+
+    if (query) {
+        filtered = filtered.filter(p => {
+            const cap = (p.caption || '').toLowerCase();
+            const id = String(p.post_id || '').toLowerCase();
+            const author = (p.author_signature || '').toLowerCase();
+            return cap.includes(query) || id.includes(query) || author.includes(query);
+        });
+    }
+
+    if (typeVal !== 'all') {
+        filtered = filtered.filter(p => {
+            const pType = (p.post_type || '').toLowerCase();
+            if (typeVal === 'video') {
+                return pType === 'video' || pType === 'reel' || (p.media && p.media.some(m => m.media_type === 'video'));
+            }
+            if (typeVal === 'image') {
+                return pType === 'photo' || pType === 'image' || pType === 'carousel' || !pType.includes('video');
+            }
+            return true;
+        });
+    }
+
+    if (sortVal === 'newest') {
+        filtered.sort((a, b) => new Date(b.posted_at || 0) - new Date(a.posted_at || 0));
+    } else if (sortVal === 'oldest') {
+        filtered.sort((a, b) => new Date(a.posted_at || 0) - new Date(b.posted_at || 0));
+    } else if (sortVal === 'most_likes') {
+        filtered.sort((a, b) => ((b.engagement?.like_count || b.like_count || 0) - (a.engagement?.like_count || a.like_count || 0)));
+    } else if (sortVal === 'most_comments') {
+        filtered.sort((a, b) => ((b.engagement?.comment_count || b.comment_count || 0) - (a.engagement?.comment_count || a.comment_count || 0)));
+    }
+
+    window._filteredVaultPosts = filtered;
+    window._currentVaultRenderedCount = Math.min(60, filtered.length);
+
+    if (countSpan) countSpan.textContent = filtered.length;
+
+    if (grid) {
+        if (filtered.length === 0) {
+            grid.innerHTML = '<div class="placeholder-view" style="padding:30px 0; grid-column:1/-1;"><p style="color:var(--text-dim);">No posts matching filter criteria.</p></div>';
+            if (loadMoreBox) loadMoreBox.style.display = 'none';
+        } else {
+            const initial = filtered.slice(0, window._currentVaultRenderedCount);
+            grid.innerHTML = initial.map(p => renderPostCard(p, window._currentVaultPlatform, window._currentVaultTarget)).join('');
+            if (loadMoreBox) {
+                loadMoreBox.style.display = filtered.length > window._currentVaultRenderedCount ? 'block' : 'none';
+                loadMoreBox.innerHTML = `
+                    <button type="button" class="btn-load-more" onclick="loadMoreVaultPosts()">
+                        <span>Load More Captured Posts (+30)</span>
+                        <span style="font-size:0.75rem; opacity:0.8;">(${window._currentVaultRenderedCount} of ${filtered.length})</span>
+                    </button>
+                `;
+            }
+        }
+    }
+};
+
+window.loadMoreVaultPosts = function() {
+    const grid = document.querySelector('.posts-grid');
+    const container = document.getElementById('posts-load-more-container');
+    const posts = window._filteredVaultPosts || window._currentVaultPosts;
+    if (!grid || !posts) return;
+
+    const start = window._currentVaultRenderedCount || 0;
+    const end = Math.min(start + 30, posts.length);
+    const chunk = posts.slice(start, end);
+
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = chunk.map(p => renderPostCard(p, window._currentVaultPlatform, window._currentVaultTarget)).join('');
+
+    const frag = document.createDocumentFragment();
+    while (tempDiv.firstChild) {
+        frag.appendChild(tempDiv.firstChild);
+    }
+    grid.appendChild(frag);
+    window._currentVaultRenderedCount = end;
+
+    if (container) {
+        if (end >= posts.length) {
+            container.remove();
+        } else {
+            container.innerHTML = `
+                <button type="button" class="btn-load-more" onclick="loadMoreVaultPosts()">
+                    <span>Load More Captured Posts (+30)</span>
+                    <span style="font-size:0.75rem; opacity:0.8;">(${end} of ${posts.length})</span>
+                </button>
+            `;
+        }
+    }
+};
 
 function renderProfileCard(profile, platform, targetName) {
     const id = profile.identity || {};
@@ -1329,7 +1876,7 @@ function renderProfileCard(profile, platform, targetName) {
             <div class="profile-top-row">
                 <div class="profile-identity">
                     <div style="position:relative; width:68px; height:68px; display:flex; align-items:center; justify-content:center;">
-                        ${picUrl ? `<img src="${encodeURI(picUrl)}" class="profile-avatar" style="width:60px; height:60px;" alt="Avatar" onerror="this.style.display='none'">` : `<div class="profile-avatar-fallback" style="width:60px; height:60px;">${escapeHtml(handleName.charAt(0).toUpperCase())}</div>`}
+                        ${picUrl ? `<img src="${encodeURI(picUrl)}" class="profile-avatar" style="width:60px; height:60px;" alt="Avatar" loading="lazy" decoding="async" onerror="this.style.display='none'">` : `<div class="profile-avatar-fallback" style="width:60px; height:60px;">${escapeHtml(handleName.charAt(0).toUpperCase())}</div>`}
                         <svg style="position:absolute; inset:0; width:100%; height:100%; color:var(--accent-cyan); opacity:0.6; animation:spin 12s linear infinite;" viewBox="0 0 100 100">
                             <circle cx="50" cy="50" r="46" fill="none" stroke="currentColor" stroke-dasharray="4 8" stroke-width="1.5"></circle>
                         </svg>
@@ -1346,6 +1893,15 @@ function renderProfileCard(profile, platform, targetName) {
                         </div>
                         <span class="profile-handle" style="font-family:var(--font-mono); color:var(--accent-cyan); font-size:0.85rem;">@${handleName} // ${escapeHtml(platform.toUpperCase())}</span>
                     </div>
+                </div>
+                <div style="margin-left: auto; display: flex; gap: 8px; align-items: center; flex-wrap: wrap;">
+                    <a href="/api/export/pdf?platform=${encodeURIComponent(platform)}&target=${encodeURIComponent(targetName)}" target="_blank" download class="btn btn-primary btn-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:6px; font-weight:600;">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline></svg>
+                        Export PDF Dossier
+                    </a>
+                    <a href="/api/export/pdf?platform=${encodeURIComponent(platform)}&target=${encodeURIComponent(targetName)}&format=html" target="_blank" class="btn btn-secondary btn-small" style="text-decoration:none; display:inline-flex; align-items:center; gap:4px;" title="Print-ready HTML Dossier">
+                        Print Preview
+                    </a>
                 </div>
             </div>
             ${bio.bio ? `<p class="profile-bio" style="font-size:0.86rem; color:var(--text-secondary); line-height:1.55; max-width:800px;">${escapeHtml(bio.bio).substring(0, 500)}</p>` : ''}
@@ -1386,6 +1942,7 @@ function renderPostCard(post, platform, targetName) {
         <div class="post-card" data-platform="${escapeHtml(platform)}" data-target="${escapeHtml(targetName)}" data-post-id="${escapeHtml(postId)}" style="cursor:pointer;">
             <div class="post-card-header">
                 <span class="post-type-chip">${escapeHtml(post.post_type || 'post')}</span>
+                ${post.possibly_sensitive ? `<span class="post-type-chip" style="background:rgba(245,158,11,0.2); color:var(--accent-amber); border-color:rgba(245,158,11,0.4); font-weight:700;">⚠️ Protected</span>` : ''}
                 <span class="post-date">${post.posted_at ? new Date(post.posted_at).toLocaleDateString() : ''}</span>
             </div>
             ${locName ? `<div style="font-size:0.7rem; color:var(--accent-amber); margin:2px 0 4px; display:flex; align-items:center; gap:4px; text-overflow:ellipsis; overflow:hidden; white-space:nowrap;">📍 ${escapeHtml(locName)}</div>` : ''}
@@ -1399,6 +1956,78 @@ function renderPostCard(post, platform, targetName) {
         </div>
     `;
 }
+
+function renderCommentCard(c) {
+    const username = c.username || 'anonymous';
+    const text = c.text || '';
+    const dateStr = c.posted_at ? new Date(c.posted_at).toLocaleString() : '';
+    const likes = c.like_count ? `<span style="font-family:var(--font-mono); color:var(--text-dim); font-size:0.7rem;">❤️ ${formatNumber(c.like_count)}</span>` : '';
+    const verifiedBadge = c.is_verified ? '<span style="color:var(--accent-cyan); font-size:0.75rem;">✓</span>' : '';
+    const authorBadge = c.is_author ? '<span style="font-family:var(--font-mono); font-size:0.65rem; padding:1px 5px; border-radius:3px; background:rgba(56,189,248,0.15); color:var(--accent-cyan); border:1px solid rgba(56,189,248,0.3);">AUTHOR</span>' : '';
+
+    let mediaHtml = '';
+    const mediaPath = c.media_local_path ? `/api/media/${encodeURI(c.media_local_path)}` : (c.media_url ? safeUrl(c.media_url) : null);
+    const gifPath = c.gif_local_path ? `/api/media/${encodeURI(c.gif_local_path)}` : (c.gif_url ? safeUrl(c.gif_url) : null);
+
+    if (mediaPath) {
+        mediaHtml += `<img src="${mediaPath}" loading="lazy" decoding="async" class="media-thumb" style="max-height:140px; max-width:200px; margin-top:6px; border-radius:4px;" alt="Comment media" onclick="openLightbox('${mediaPath}')">`;
+    }
+    if (gifPath) {
+        mediaHtml += `<img src="${gifPath}" loading="lazy" decoding="async" class="media-thumb" style="max-height:140px; max-width:200px; margin-top:6px; border-radius:4px;" alt="Comment gif" onclick="openLightbox('${gifPath}')">`;
+    }
+
+    return `
+        <div class="comment-card">
+            <div class="comment-author-row">
+                <span class="comment-author" style="display:inline-flex; align-items:center; gap:5px;">
+                    @${escapeHtml(username)} ${verifiedBadge} ${authorBadge}
+                </span>
+                <div style="display:inline-flex; align-items:center; gap:8px;">
+                    ${likes}
+                    <span class="comment-time">${escapeHtml(dateStr)}</span>
+                </div>
+            </div>
+            <div class="comment-body" style="white-space:pre-wrap; word-break:break-word;">${escapeHtml(text)}</div>
+            ${mediaHtml}
+        </div>
+    `;
+}
+
+window.loadMorePostComments = function() {
+    const comments = window._currentDetailComments;
+    if (!comments) return;
+    const container = document.querySelector('.comments-container');
+    const loadMoreContainer = document.getElementById('comments-load-more-container');
+    if (!container) return;
+
+    const current = window._currentDetailCommentsRendered || 0;
+    const end = Math.min(current + 40, comments.length);
+    const chunk = comments.slice(current, end);
+
+    const tempDiv = document.createElement('div');
+    tempDiv.innerHTML = chunk.map(c => renderCommentCard(c)).join('');
+
+    const frag = document.createDocumentFragment();
+    while (tempDiv.firstChild) {
+        frag.appendChild(tempDiv.firstChild);
+    }
+    container.appendChild(frag);
+
+    window._currentDetailCommentsRendered = end;
+
+    if (loadMoreContainer) {
+        if (end >= comments.length) {
+            loadMoreContainer.remove();
+        } else {
+            loadMoreContainer.innerHTML = `
+                <button type="button" class="btn-load-more" onclick="loadMorePostComments()" style="width:100%; justify-content:center;">
+                    <span>Show More Comments (+40)</span>
+                    <span style="font-size:0.75rem; opacity:0.8;">(${end} of ${comments.length})</span>
+                </button>
+            `;
+        }
+    }
+};
 
 function renderQuoteTweetEmbed(post) {
     const qList = post.quote_tweets || [];
@@ -1453,11 +2082,23 @@ window.loadPostDetail = async function(platform, targetName, postId) {
                     <div class="media-gallery-grid">
                         ${mediaFiles.map(url => {
                             if (url.match(/\.(mp4|webm|mov)$/i)) {
-                                return `<video src="${encodeURI(url)}" controls class="media-thumb" style="max-height:260px;"></video>`;
+                                return `<video src="${encodeURI(url)}" preload="none" controls class="media-thumb" style="max-height:260px;"></video>`;
                             }
-                            return `<img src="${encodeURI(url)}" class="media-thumb" alt="Media preview" style="cursor:pointer;" onclick="openLightbox('${encodeURI(url)}')">`;
+                            return `<img src="${encodeURI(url)}" loading="lazy" decoding="async" class="media-thumb" alt="Media preview" style="cursor:pointer;" onclick="openLightbox('${encodeURI(url)}')">`;
                         }).join('')}
                     </div>
+                </div>
+            `;
+        } else if (post.possibly_sensitive || (platform === 'telegram' && ['photo', 'video'].includes(post.post_type))) {
+            mediaGalleryHtml = `
+                <div class="sensitive-media-notice glass-card" style="margin-top:16px; padding: 14px 16px; border: 1px dashed var(--accent-amber); background: rgba(245, 158, 11, 0.08); border-radius: 8px;">
+                    <div style="display: flex; gap: 8px; align-items: center; color: var(--accent-amber); font-weight: 700; font-size: 0.85rem;">
+                        <span>⚠️ Sensitive / Protected Telegram Media</span>
+                    </div>
+                    <p style="margin: 6px 0 0; font-size: 0.78rem; opacity: 0.85; line-height: 1.5; color: var(--text-secondary);">
+                        Telegram servers block anonymous web CDN downloads for violence/sensitive channels (e.g. @goreunit).
+                        To download raw media, place an authenticated Telegram session in <code>cookies/telegram/</code>.
+                    </p>
                 </div>
             `;
         }
@@ -1563,6 +2204,11 @@ window.loadPostDetail = async function(platform, targetName, postId) {
 
         let commentsHtml = '';
         if (comments && comments.length > 0) {
+            window._currentDetailComments = comments;
+            window._currentDetailCommentsRendered = Math.min(40, comments.length);
+            const initialComments = comments.slice(0, window._currentDetailCommentsRendered);
+            const hasMoreComments = comments.length > window._currentDetailCommentsRendered;
+
             commentsHtml = `
                 <div style="margin-top:20px;">
                     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
@@ -1571,36 +2217,16 @@ window.loadPostDetail = async function(platform, targetName, postId) {
                         </h4>
                     </div>
                     <div class="comments-container" style="display:flex; flex-direction:column; gap:10px; max-height:480px; overflow-y:auto; padding-right:4px;">
-                        ${comments.map(c => {
-                            const authorName = c.username || c.author_username || c.author || c.user || 'anonymous';
-                            const commentText = c.text || c.body || c.content || c.caption || '';
-                            const commentDate = c.posted_at || c.created_at || c.date || '';
-                            const likes = c.like_count || c.score || c.likes || 0;
-                            const repliesCount = c.reply_count || (c.replies ? c.replies.length : 0);
-
-                            return `
-                                <div class="comment-card" style="background:rgba(0,0,0,0.35); border:1px solid var(--border-subtle); border-radius:8px; padding:10px 14px;">
-                                    <div class="comment-author-row" style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-                                        <div style="display:flex; align-items:center; gap:6px;">
-                                            <span class="comment-author" style="font-family:var(--font-mono); font-size:0.78rem; font-weight:700; color:var(--accent-cyan);">
-                                                @${escapeHtml(authorName)}
-                                            </span>
-                                            ${c.is_verified ? `<svg style="width:12px; height:12px; color:var(--accent-emerald);" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm-2 15l-5-5 1.41-1.41L10 14.17l7.59-7.59L19 8l-9 9z"/></svg>` : ''}
-                                            ${c.is_author ? `<span style="font-size:0.62rem; padding:1px 4px; border-radius:3px; background:rgba(56,189,248,0.2); color:var(--accent-cyan);">AUTHOR</span>` : ''}
-                                        </div>
-                                        <div style="display:flex; align-items:center; gap:8px; font-size:0.72rem; color:var(--text-dim);">
-                                            ${likes > 0 ? `<span>❤️ ${formatNumber(likes)}</span>` : ''}
-                                            ${repliesCount > 0 ? `<span>💬 ${repliesCount}</span>` : ''}
-                                            <span class="comment-time">${escapeHtml(commentDate ? (new Date(commentDate).toLocaleDateString() || commentDate) : '')}</span>
-                                        </div>
-                                    </div>
-                                    <p class="comment-body" style="font-size:0.84rem; color:var(--text-secondary); line-height:1.45; white-space:pre-wrap; margin:0;">
-                                        ${escapeHtml(commentText)}
-                                    </p>
-                                </div>
-                            `;
-                        }).join('')}
+                        ${initialComments.map(c => renderCommentCard(c)).join('')}
                     </div>
+                    ${hasMoreComments ? `
+                        <div id="comments-load-more-container" style="margin-top:10px;">
+                            <button type="button" class="btn-load-more" onclick="loadMorePostComments()" style="width:100%; justify-content:center;">
+                                <span>Show More Comments (+40)</span>
+                                <span style="font-size:0.75rem; opacity:0.8;">(${window._currentDetailCommentsRendered} of ${comments.length})</span>
+                            </button>
+                        </div>
+                    ` : ''}
                 </div>
             `;
         } else {
@@ -2005,10 +2631,12 @@ async function loadCookieLeases() {
 
                 if (c.status === 'in_use') {
                     badgeColor = 'var(--accent-cyan)';
-                    badgeText = 'Locked (In Use)';
+                    const jobTag = c.holder_job_id ? ` - Job #${c.holder_job_id}` : (c.holder_pid ? ` - PID ${c.holder_pid}` : '');
+                    badgeText = `Locked (In Use${jobTag})`;
                 } else if (c.status === 'cooling_down') {
                     badgeColor = 'var(--accent-amber)';
-                    badgeText = `Cooling (${c.cooldown_remaining_sec}s)`;
+                    const remSec = Math.max(0, Math.round(c.cooldown_remaining_sec || 0));
+                    badgeText = `Cooling (${remSec}s)`;
                 } else if (c.is_compromised) {
                     badgeColor = 'var(--accent-rose)';
                     badgeText = 'Penalty';
@@ -2044,28 +2672,48 @@ window.openLightbox = function(src) {
     const overlay = document.createElement('div');
     overlay.className = 'lightbox-overlay';
 
-    const img = document.createElement('img');
-    img.className = 'lightbox-image';
-    img.src = safeSrc;
+    const isVideo = /\.(mp4|webm|mov|m4v)(\?.*)?$/i.test(safeSrc);
+    let mediaEl;
+    if (isVideo) {
+        mediaEl = document.createElement('video');
+        mediaEl.className = 'lightbox-video';
+        mediaEl.src = safeSrc;
+        mediaEl.controls = true;
+        mediaEl.autoplay = true;
+        mediaEl.playsInline = true;
+    } else {
+        mediaEl = document.createElement('img');
+        mediaEl.className = 'lightbox-image';
+        mediaEl.src = safeSrc;
+    }
+
+    const closeLightbox = () => {
+        document.body.style.overflow = '';
+        if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+        document.removeEventListener('keydown', onKey);
+    };
 
     const btnClose = document.createElement('button');
     btnClose.className = 'lightbox-close';
     btnClose.textContent = '✕';
-    btnClose.addEventListener('click', () => overlay.remove());
+    btnClose.addEventListener('click', closeLightbox);
 
-    overlay.appendChild(img);
+    overlay.appendChild(mediaEl);
     overlay.appendChild(btnClose);
 
-    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
-    document.body.appendChild(overlay);
+    overlay.addEventListener('click', (e) => {
+        if (e.target === overlay) closeLightbox();
+    });
 
     const onKey = (e) => {
         if (e.key === 'Escape') {
-            overlay.remove();
-            document.removeEventListener('keydown', onKey);
+            closeLightbox();
         }
     };
     document.addEventListener('keydown', onKey);
+
+    document.body.style.overflow = 'hidden';
+    document.body.appendChild(overlay);
 };
 
 function getPlatformSvgSmall(platform) {
@@ -2305,6 +2953,58 @@ function setupAutoSyncHub() {
         });
     }
 
+    // Delegated event handling for targets table
+    if (elements.autoSyncTargetsTbody) {
+        elements.autoSyncTargetsTbody.addEventListener('change', async (e) => {
+            if (e.target.matches('.target-interval-select')) {
+                const key = e.target.dataset.key;
+                const newInterval = e.target.value;
+                try {
+                    await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/interval`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ interval: newInterval })
+                    });
+                    showToast(`Updated cadence for ${key} to ${newInterval}`, 'success');
+                    loadAutoSyncHub();
+                } catch (err) {
+                    showToast('Failed to update interval: ' + err.message, 'error');
+                }
+            } else if (e.target.matches('.target-enable-toggle')) {
+                const key = e.target.dataset.key;
+                const enabled = e.target.checked;
+                try {
+                    await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/toggle`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ enabled })
+                    });
+                    showToast(`${enabled ? 'Enabled' : 'Paused'} autonomous scans for ${key}`, 'info');
+                    loadAutoSyncHub();
+                } catch (err) {
+                    showToast('Failed to toggle target: ' + err.message, 'error');
+                }
+            }
+        });
+
+        elements.autoSyncTargetsTbody.addEventListener('click', async (e) => {
+            const btn = e.target.closest('.btn-target-scan-now');
+            if (!btn) return;
+            const key = btn.dataset.key;
+            try {
+                btn.disabled = true;
+                btn.textContent = '...';
+                await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/scan-now`, { method: 'POST' });
+                showToast(`Started on-demand scan for ${key}!`, 'success');
+                setTimeout(loadAutoSyncHub, 1000);
+            } catch (err) {
+                showToast('Failed to trigger scan: ' + err.message, 'error');
+                btn.disabled = false;
+                btn.textContent = 'Scan';
+            }
+        });
+    }
+
     // Live countdown timer (tick every 1s)
     if (autoSyncState.countdownTimer) clearInterval(autoSyncState.countdownTimer);
     autoSyncState.countdownTimer = setInterval(tickAutoSyncCountdowns, 1000);
@@ -2464,60 +3164,6 @@ function renderAutoSyncTargetsTable() {
             </tr>
         `;
     }).join('');
-
-    // Attach row events
-    tbody.querySelectorAll('.target-interval-select').forEach(sel => {
-        sel.addEventListener('change', async (e) => {
-            const key = e.target.dataset.key;
-            const newInterval = e.target.value;
-            try {
-                await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/interval`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ interval: newInterval })
-                });
-                showToast(`Updated cadence for ${key} to ${newInterval}`, 'success');
-                loadAutoSyncHub();
-            } catch (err) {
-                showToast('Failed to update interval: ' + err.message, 'error');
-            }
-        });
-    });
-
-    tbody.querySelectorAll('.target-enable-toggle').forEach(chk => {
-        chk.addEventListener('change', async (e) => {
-            const key = e.target.dataset.key;
-            const enabled = e.target.checked;
-            try {
-                await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/toggle`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({ enabled })
-                });
-                showToast(`${enabled ? 'Enabled' : 'Paused'} autonomous scans for ${key}`, 'info');
-                loadAutoSyncHub();
-            } catch (err) {
-                showToast('Failed to toggle target: ' + err.message, 'error');
-            }
-        });
-    });
-
-    tbody.querySelectorAll('.btn-target-scan-now').forEach(btn => {
-        btn.addEventListener('click', async (e) => {
-            const key = btn.dataset.key;
-            try {
-                btn.disabled = true;
-                btn.textContent = '...';
-                await fetch(`/api/auto-sync/targets/${encodeURIComponent(key)}/scan-now`, { method: 'POST' });
-                showToast(`Started on-demand scan for ${key}!`, 'success');
-                setTimeout(loadAutoSyncHub, 1000);
-            } catch (err) {
-                showToast('Failed to trigger scan: ' + err.message, 'error');
-                btn.disabled = false;
-                btn.textContent = 'Scan';
-            }
-        });
-    });
 }
 
 function tickAutoSyncCountdowns() {
@@ -2568,15 +3214,21 @@ function formatRelativeTime(isoString) {
 
 function connectAutoSyncWs() {
     if (autoSyncState.ws) {
+        if (autoSyncState.ws.readyState === WebSocket.OPEN || autoSyncState.ws.readyState === WebSocket.CONNECTING) {
+            return;
+        }
+        autoSyncState.ws.onclose = null;
         try { autoSyncState.ws.close(); } catch {}
+        autoSyncState.ws = null;
     }
 
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${location.host}/ws/auto-sync`;
     try {
-        autoSyncState.ws = new WebSocket(wsUrl);
+        const ws = new WebSocket(wsUrl);
+        autoSyncState.ws = ws;
 
-        autoSyncState.ws.onmessage = (event) => {
+        ws.onmessage = (event) => {
             try {
                 const data = JSON.parse(event.data);
                 appendAutoSyncLog(data);
@@ -2586,8 +3238,11 @@ function connectAutoSyncWs() {
             } catch {}
         };
 
-        autoSyncState.ws.onclose = () => {
-            setTimeout(connectAutoSyncWs, 5000);
+        ws.onclose = () => {
+            if (autoSyncState.ws === ws) {
+                autoSyncState.ws = null;
+                setTimeout(connectAutoSyncWs, 5000);
+            }
         };
     } catch (e) {
         console.debug('AutoSync WS connect note:', e);
@@ -2615,7 +3270,493 @@ function appendAutoSyncLog(log) {
     }
 }
 
+// ──────────────────────────────────────────────────────
+// Telemetry Reliability Monitor (Phase 1)
+// ──────────────────────────────────────────────────────
+async function updateTelemetryPill() {
+    const pill = document.getElementById('telemetry-pill-text');
+    try {
+        const res = await fetch('/api/telemetry/stats?hours=168');
+        if (!res.ok) {
+            if (pill) pill.textContent = `Telemetry (${res.status === 404 ? 'Check Port 8080' : 'Offline'})`;
+            return;
+        }
+        const data = await res.json();
+        if (pill) {
+            const total = data.total || 0;
+            const rate = data.success_rate !== undefined ? data.success_rate : 100;
+            pill.textContent = `Telemetry: ${total} runs (${rate}%)`;
+        }
+    } catch (err) {
+        if (pill) pill.textContent = 'Telemetry (Ready)';
+        console.debug('Telemetry update note:', err);
+    }
+}
+
+async function loadTelemetryModal(platform = '') {
+    const totalEl = document.getElementById('tel-total');
+    const rateEl = document.getElementById('tel-success-rate');
+    const compEl = document.getElementById('tel-avg-comp');
+    const latEl = document.getElementById('tel-avg-latency');
+    const tbody = document.getElementById('tel-tbody');
+
+    try {
+        const statsUrl = platform ? `/api/telemetry/stats?platform=${encodeURIComponent(platform)}&hours=168` : '/api/telemetry/stats?hours=168';
+        const recentUrl = platform ? `/api/telemetry/recent?platform=${encodeURIComponent(platform)}&limit=50` : '/api/telemetry/recent?limit=50';
+
+        const [statsRes, recentRes] = await Promise.all([
+            fetch(statsUrl),
+            fetch(recentUrl)
+        ]);
+
+        if (statsRes.ok) {
+            const s = await statsRes.json();
+            if (totalEl) totalEl.textContent = s.total || 0;
+            if (rateEl) {
+                const sr = s.success_rate !== undefined ? s.success_rate : 100;
+                rateEl.textContent = `${sr}%`;
+                rateEl.style.color = sr >= 90 ? '#10b981' : (sr >= 70 ? '#f59e0b' : '#ef4444');
+            }
+            if (compEl) {
+                const comp = Math.round((s.avg_completeness || 0) * 100);
+                compEl.textContent = `${comp}%`;
+            }
+            if (latEl) latEl.textContent = `${Math.round(s.avg_latency_ms || 0)} ms`;
+        }
+
+        if (recentRes.ok && tbody) {
+            const list = await recentRes.json();
+            if (!list || list.length === 0) {
+                tbody.innerHTML = '<tr><td colspan="9" style="text-align:center; color:var(--text-muted); padding:20px;">No telemetry records found for this scope.</td></tr>';
+                return;
+            }
+
+            tbody.innerHTML = list.map(r => {
+                const verd = r.verdict || 'unknown';
+                let badgeColor = '#10b981';
+                if (verd === 'partial') { badgeColor = '#f59e0b'; }
+                else if (['blocked', 'challenge_wall', 'error'].includes(verd)) { badgeColor = '#ef4444'; }
+                else if (['schema_drift', 'anomaly'].includes(verd)) { badgeColor = '#a855f7'; }
+
+                const ts = (r.ts || '').replace('T', ' ').substring(0, 19);
+                const compPct = Math.round((r.completeness || 0) * 100);
+                const lat = r.latency_ms ? `${Math.round(r.latency_ms)}ms` : '-';
+                const status = r.http_status || '-';
+
+                return `
+                    <tr style="border-bottom: 1px solid var(--border-subtle);">
+                        <td style="padding: 6px 10px; font-family: var(--font-mono); font-size: 0.75rem;">${r.id}</td>
+                        <td style="padding: 6px 10px; font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(ts)}</td>
+                        <td style="padding: 6px 10px; font-weight: 600; text-transform: uppercase; font-size: 0.75rem;">${escapeHtml(r.platform)}</td>
+                        <td style="padding: 6px 10px; font-size: 0.75rem;">${escapeHtml(r.target)}</td>
+                        <td style="padding: 6px 10px; font-size: 0.75rem; color: var(--text-muted);">${escapeHtml(r.content_type)}</td>
+                        <td style="padding: 6px 10px; font-family: var(--font-mono); font-size: 0.75rem;">${escapeHtml(String(status))}</td>
+                        <td style="padding: 6px 10px; font-family: var(--font-mono); font-size: 0.75rem;">${escapeHtml(lat)}</td>
+                        <td style="padding: 6px 10px; font-size: 0.75rem;">
+                            <span style="display: inline-block; width: 40px; text-align: right; margin-right: 6px;">${compPct}%</span>
+                            <div style="display: inline-block; width: 40px; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; vertical-align: middle;">
+                                <div style="width: ${compPct}%; height: 100%; background: ${compPct >= 80 ? '#10b981' : (compPct >= 50 ? '#f59e0b' : '#ef4444')}; border-radius: 3px;"></div>
+                            </div>
+                        </td>
+                        <td style="padding: 6px 10px;">
+                            <span style="font-size: 0.7rem; padding: 2px 6px; border-radius: 4px; font-weight: 600; background: ${badgeColor}20; color: ${badgeColor}; border: 1px solid ${badgeColor}40;">
+                                ${escapeHtml(verd)}
+                            </span>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+    } catch (err) {
+        if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="9" style="text-align:center; color:#ef4444; padding:20px;">Failed to load telemetry: ${escapeHtml(err.message)}</td></tr>`;
+        }
+    }
+}
+
+function initTelemetryUI() {
+    const btnOpen = document.getElementById('btn-open-telemetry');
+    const modal = document.getElementById('telemetry-modal');
+    const btnClose = document.getElementById('btn-close-telemetry');
+    const btnRefresh = document.getElementById('btn-refresh-telemetry');
+    const filter = document.getElementById('tel-platform-filter');
+
+    if (btnOpen && modal) {
+        btnOpen.addEventListener('click', () => {
+            modal.style.display = 'flex';
+            loadTelemetryModal(filter ? filter.value : '');
+        });
+    }
+
+    if (btnClose && modal) {
+        btnClose.addEventListener('click', () => {
+            modal.style.display = 'none';
+        });
+    }
+
+    if (modal) {
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                modal.style.display = 'none';
+            }
+        });
+    }
+
+    if (btnRefresh) {
+        btnRefresh.addEventListener('click', () => {
+            loadTelemetryModal(filter ? filter.value : '');
+        });
+    }
+
+    if (filter) {
+        filter.addEventListener('change', () => {
+            loadTelemetryModal(filter.value);
+        });
+    }
+
+    updateTelemetryPill();
+    setInterval(updateTelemetryPill, 30000);
+}
+
+// ══════════════════════════════════════════════════════
+// OSINT Network Graph & Relationship Intelligence
+// ══════════════════════════════════════════════════════
+let visNetworkInstance = null;
+let rawGraphData = null;
+
+function setupNetworkGraph() {
+    if (elements.graphPlatformFilter) {
+        elements.graphPlatformFilter.addEventListener('change', () => {
+            const plat = elements.graphPlatformFilter.value;
+            const btnMaltego = document.getElementById('btn-export-maltego');
+            const btnGexf = document.getElementById('btn-export-gexf');
+            if (btnMaltego) btnMaltego.href = plat ? `/api/export/graph/maltego?platform=${encodeURIComponent(plat)}` : '/api/export/graph/maltego';
+            if (btnGexf) btnGexf.href = plat ? `/api/export/graph/gexf?platform=${encodeURIComponent(plat)}` : '/api/export/graph/gexf';
+            loadNetworkGraph();
+        });
+    }
+    if (elements.graphToggleEntities) {
+        elements.graphToggleEntities.addEventListener('change', () => loadNetworkGraph());
+    }
+    if (elements.graphTogglePhysics) {
+        elements.graphTogglePhysics.addEventListener('change', () => {
+            if (visNetworkInstance) {
+                visNetworkInstance.setOptions({
+                    physics: { enabled: elements.graphTogglePhysics.checked }
+                });
+            }
+        });
+    }
+    if (elements.btnRefreshGraph) {
+        elements.btnRefreshGraph.addEventListener('click', () => loadNetworkGraph());
+    }
+    if (elements.btnFitGraph) {
+        elements.btnFitGraph.addEventListener('click', () => {
+            if (visNetworkInstance) {
+                visNetworkInstance.fit({
+                    animation: { duration: 600, easingFunction: 'easeInOutQuad' }
+                });
+            }
+        });
+    }
+}
+
+async function loadNetworkGraph() {
+    if (elements.visGraphLoading) {
+        elements.visGraphLoading.style.display = 'flex';
+        elements.visGraphLoading.innerHTML = `
+            <div class="spinner" style="width: 32px; height: 32px; border: 3px solid rgba(56, 189, 248, 0.2); border-top-color: var(--accent-cyan); border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+            <p style="margin-top: 14px; font-size: 0.85rem;">Calculating force-directed network physics...</p>
+        `;
+    }
+
+    const platform = elements.graphPlatformFilter ? elements.graphPlatformFilter.value : '';
+    const includeEntities = elements.graphToggleEntities ? elements.graphToggleEntities.checked : true;
+
+    const queryParams = new URLSearchParams();
+    if (platform) queryParams.set('platform', platform);
+    queryParams.set('include_entities', includeEntities ? 'true' : 'false');
+    queryParams.set('max_nodes', '300');
+
+    try {
+        const resp = await fetch(`/api/graph/network?${queryParams.toString()}`);
+        if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+        const data = await resp.json();
+        rawGraphData = data;
+
+        // Update summary metrics pills
+        const metrics = data.metrics || {};
+        if (elements.graphStatNodes) elements.graphStatNodes.textContent = metrics.node_count || 0;
+        if (elements.graphStatEdges) elements.graphStatEdges.textContent = metrics.edge_count || 0;
+        if (elements.graphStatTargets) elements.graphStatTargets.textContent = metrics.target_count || 0;
+        if (elements.graphStatBridges) elements.graphStatBridges.textContent = metrics.bridge_count || 0;
+
+        renderEmptyNodeInspector();
+
+        if (typeof vis === 'undefined' || !vis.Network) {
+            // Attempt dynamic load of local vendor bundle
+            const loaded = await new Promise((resolve) => {
+                const s = document.createElement('script');
+                s.src = '/js/vendor/vis-network.min.js';
+                s.onload = () => resolve(typeof vis !== 'undefined' && !!vis.Network);
+                s.onerror = () => resolve(false);
+                document.head.appendChild(s);
+            });
+
+            if (!loaded || typeof vis === 'undefined' || !vis.Network) {
+                if (elements.visGraphLoading) {
+                    elements.visGraphLoading.innerHTML = `
+                        <div style="text-align: center; color: var(--accent-rose); padding: 20px;">
+                            <p style="font-weight: 600; margin-bottom: 6px;">Vis.js Library Unavailable</p>
+                            <p style="font-size: 0.8rem; opacity: 0.8;">Ensure /js/vendor/vis-network.min.js is accessible.</p>
+                        </div>
+                    `;
+                }
+                return;
+            }
+        }
+
+        const nodes = data.nodes || [];
+        const edges = data.edges || [];
+
+        if (nodes.length === 0) {
+            if (elements.visGraphLoading) {
+                elements.visGraphLoading.style.display = 'flex';
+                elements.visGraphLoading.innerHTML = `
+                    <div style="text-align: center; color: var(--text-dim); padding: 20px;">
+                        <p style="font-size: 0.95rem; font-weight: 600; margin-bottom: 6px;">No Relationship Data Found</p>
+                        <p style="font-size: 0.8rem;">Run scrapers to capture targets, comments, and IOCs to generate graph correlation.</p>
+                    </div>
+                `;
+            }
+            if (visNetworkInstance) {
+                visNetworkInstance.destroy();
+                visNetworkInstance = null;
+            }
+            return;
+        }
+
+        const visNodes = new vis.DataSet(nodes);
+        const visEdges = new vis.DataSet(edges);
+
+        const container = elements.visNetworkCanvas;
+        if (!container) return;
+
+        const options = {
+            nodes: {
+                shape: 'dot',
+                font: {
+                    color: '#cbd5e1',
+                    face: 'Inter, system-ui, sans-serif',
+                    size: 12,
+                    strokeWidth: 2,
+                    strokeColor: '#0a0f1d'
+                },
+                scaling: {
+                    min: 12,
+                    max: 36
+                }
+            },
+            edges: {
+                color: {
+                    color: 'rgba(255, 255, 255, 0.14)',
+                    highlight: '#38bdf8',
+                    hover: '#38bdf8'
+                },
+                smooth: {
+                    type: 'continuous',
+                    roundness: 0.25
+                }
+            },
+            physics: {
+                enabled: elements.graphTogglePhysics ? elements.graphTogglePhysics.checked : true,
+                solver: 'forceAtlas2Based',
+                forceAtlas2Based: {
+                    gravitationalConstant: -40,
+                    centralGravity: 0.006,
+                    springLength: 85,
+                    springConstant: 0.06,
+                    damping: 0.88,
+                    avoidOverlap: 0.35
+                },
+                stabilization: {
+                    enabled: true,
+                    iterations: 100,
+                    updateInterval: 25
+                }
+            },
+            interaction: {
+                hover: true,
+                tooltipDelay: 150,
+                hideEdgesOnDrag: true,
+                zoomView: true,
+                dragView: true
+            }
+        };
+
+        if (visNetworkInstance) {
+            visNetworkInstance.destroy();
+        }
+
+        visNetworkInstance = new vis.Network(container, { nodes: visNodes, edges: visEdges }, options);
+
+        visNetworkInstance.on('selectNode', (params) => {
+            if (params.nodes && params.nodes.length > 0) {
+                const nodeId = params.nodes[0];
+                const nodeData = nodes.find(n => n.id === nodeId);
+                if (nodeData) {
+                    renderNodeInspector(nodeData);
+                }
+            }
+        });
+
+        visNetworkInstance.on('deselectNode', () => {
+            renderEmptyNodeInspector();
+        });
+
+        visNetworkInstance.on('click', (params) => {
+            if (!params.nodes || params.nodes.length === 0) {
+                renderEmptyNodeInspector();
+            }
+        });
+
+        visNetworkInstance.on('stabilizationIterationsDone', () => {
+            if (elements.visGraphLoading) {
+                elements.visGraphLoading.style.display = 'none';
+            }
+        });
+
+        setTimeout(() => {
+            if (elements.visGraphLoading) {
+                elements.visGraphLoading.style.display = 'none';
+            }
+        }, 1500);
+
+    } catch (err) {
+        console.error('Failed to load network graph:', err);
+        if (elements.visGraphLoading) {
+            elements.visGraphLoading.style.display = 'flex';
+            elements.visGraphLoading.innerHTML = `
+                <div style="text-align: center; color: var(--accent-rose); padding: 20px;">
+                    <p style="font-weight: 600; margin-bottom: 4px;">Failed to Load Graph Data</p>
+                    <p style="font-size: 0.8rem; opacity: 0.7;">${escapeHtml(err.message)}</p>
+                </div>
+            `;
+        }
+    }
+}
+
+function renderNodeInspector(node) {
+    if (!elements.graphInspectorBody) return;
+
+    const isBridge = node.is_bridge;
+    const isTarget = node.group === 'target';
+    const isEntity = node.group && node.group.startsWith('entity_');
+    const degree = node.degree || 0;
+    const targets = node.connected_targets || [];
+
+    let typeBadge = '';
+    if (isTarget) {
+        typeBadge = '<span class="badge" style="background: rgba(56, 189, 248, 0.2); color: var(--accent-cyan); border: 1px solid var(--accent-cyan);">PRIMARY TARGET</span>';
+    } else if (isBridge) {
+        typeBadge = '<span class="badge" style="background: rgba(244, 63, 94, 0.2); color: var(--accent-rose); border: 1px solid var(--accent-rose);">CROSS-TARGET BRIDGE</span>';
+    } else if (isEntity) {
+        typeBadge = `<span class="badge" style="background: rgba(245, 158, 11, 0.2); color: var(--accent-amber); border: 1px solid var(--accent-amber);">${escapeHtml(node.group.replace('entity_', '').toUpperCase())} IOC</span>`;
+    } else {
+        typeBadge = '<span class="badge" style="background: rgba(255, 255, 255, 0.1); color: var(--text-dim);">USER / COMMENTER</span>';
+    }
+
+    let targetsListHtml = '';
+    if (targets.length > 0) {
+        targetsListHtml = `
+            <div style="margin-top: 14px;">
+                <span style="font-size: 0.75rem; color: var(--text-dim); text-transform: uppercase; font-weight: 600;">Connected Targets (${targets.length})</span>
+                <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 6px; max-height: 160px; overflow-y: auto;">
+                    ${targets.map(t => `
+                        <div style="display: flex; justify-content: space-between; align-items: center; background: rgba(0,0,0,0.3); padding: 5px 8px; border-radius: 4px; font-size: 0.78rem; border: 1px solid var(--border-subtle);">
+                            <span style="font-family: var(--font-mono); color: #fff;">@${escapeHtml(t)}</span>
+                            <button type="button" class="btn btn-secondary btn-small" style="padding: 2px 6px; font-size: 0.7rem;" onclick="navigateToTargetVault('', '${escapeJs(t)}')">Vault &rarr;</button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        `;
+    }
+
+    let actionBtnHtml = '';
+    if (isTarget) {
+        const plat = node.platform || '';
+        actionBtnHtml = `
+            <button type="button" class="btn btn-primary" style="width: 100%; margin-top: 16px; font-size: 0.8rem; padding: 8px;" onclick="navigateToTargetVault('${escapeJs(plat)}', '${escapeJs(node.label)}')">
+                Open in Data Vault &rarr;
+            </button>
+        `;
+    } else {
+        actionBtnHtml = `
+            <button type="button" class="btn btn-secondary" style="width: 100%; margin-top: 16px; font-size: 0.8rem; padding: 8px;" onclick="searchEntityInVault('${escapeJs(node.label)}')">
+                Search in Data Vault (FTS) &rarr;
+            </button>
+        `;
+    }
+
+    elements.graphInspectorBody.innerHTML = `
+        <div style="display: flex; flex-direction: column; gap: 10px;">
+            <div style="border-bottom: 1px solid var(--border-subtle); padding-bottom: 12px;">
+                <div style="margin-bottom: 8px;">${typeBadge}</div>
+                <div style="font-size: 1.05rem; font-weight: 700; color: #fff; word-break: break-all; font-family: var(--font-mono);">
+                    ${escapeHtml(node.label || node.id)}
+                </div>
+                ${node.platform ? `<div style="font-size: 0.75rem; color: var(--text-dim); margin-top: 2px; text-transform: uppercase;">Platform: ${escapeHtml(node.platform)}</div>` : ''}
+            </div>
+
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 0.8rem;">
+                <div style="background: rgba(255,255,255,0.03); padding: 8px; border-radius: 4px; border: 1px solid var(--border-subtle);">
+                    <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Connections</div>
+                    <div style="font-size: 1.1rem; font-weight: 700; color: var(--accent-cyan); font-family: var(--font-mono); margin-top: 2px;">${degree}</div>
+                </div>
+                <div style="background: rgba(255,255,255,0.03); padding: 8px; border-radius: 4px; border: 1px solid var(--border-subtle);">
+                    <div style="font-size: 0.7rem; color: var(--text-dim); text-transform: uppercase;">Bridge Degree</div>
+                    <div style="font-size: 1.1rem; font-weight: 700; color: ${isBridge ? 'var(--accent-rose)' : 'var(--text-dim)'}; font-family: var(--font-mono); margin-top: 2px;">
+                        ${targets.length} Target${targets.length !== 1 ? 's' : ''}
+                    </div>
+                </div>
+            </div>
+
+            ${targetsListHtml}
+            ${actionBtnHtml}
+        </div>
+    `;
+}
+
+function renderEmptyNodeInspector() {
+    if (!elements.graphInspectorBody) return;
+    elements.graphInspectorBody.innerHTML = `
+        <div class="placeholder-view" style="padding: 20px 0; text-align: center;">
+            <p style="font-size: 0.8rem; opacity: 0.6;">Click any node in the canvas to inspect connections, degree centrality, and linked evidence.</p>
+        </div>
+    `;
+}
+
+window.navigateToTargetVault = function(platform, target) {
+    const dataTabBtn = document.querySelector('.tab-btn[data-tab="data-browser"]');
+    if (dataTabBtn) dataTabBtn.click();
+    if (elements.vaultSearchInput && target) {
+        elements.vaultSearchInput.value = target;
+        elements.vaultSearchInput.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+};
+
+window.searchEntityInVault = function(term) {
+    const dataTabBtn = document.querySelector('.tab-btn[data-tab="data-browser"]');
+    if (dataTabBtn) dataTabBtn.click();
+    if (elements.globalFtsInput && term) {
+        elements.globalFtsInput.value = term;
+        if (elements.btnGlobalFtsSearch) elements.btnGlobalFtsSearch.click();
+    }
+};
+
 // ══════════════════════════════════════════════════════
 // Boot
 // ══════════════════════════════════════════════════════
 document.addEventListener('DOMContentLoaded', init);
+

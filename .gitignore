@@ -1,3 +1,75 @@
+# ===================================
+# CRITICAL: Sensitive Authentication Data
+# ===================================
+# Cookie files containing authentication tokens
+Cookies/
+cookies/
+*/cookies/
+**/cookies/
+*.cookie
+*.cookies
+
+# Session data with active user sessions
+sessions/
+session/
+*/sessions/
+**/sessions/
+auth_tokens/
+tokens/
+
+# ===================================
+# Environment Variables & Secrets
+# ===================================
+.env
+.env.*
+*.env
+!.env.example
+!.env.template
+.envrc
+secrets/
+secret.*
+*.key
+*.pem
+*.p12
+*.pfx
+*.cer
+*.crt
+config.ini
+config.local.*
+*-secret.*
+.docker-config/
+
+# ===================================
+# Python
+# ===================================
+__pycache__/
+*/__pycache__/
+*/*/__pycache__/
+*/*/*/__pycache__/
+**/__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+pip-wheel-metadata/
+share/python-wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+MANIFEST
+
 # Virtual Environments
 venv/
 .venv/
@@ -7,54 +79,353 @@ env.bak/
 venv.bak/
 */venv/
 */.venv/
+virtualenv/
+.virtualenv/
+poetry.lock
 
-# Node dependencies & builds
+# PyInstaller
+*.manifest
+*.spec
+
+# Unit test / coverage reports
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+*/.pytest_cache/
+pytestdebug.log
+test_output/
+test_results/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+*.ipynb
+
+# IPython
+profile_default/
+ipython_config.py
+
+# pyenv
+.python-version
+
+# pipenv
+Pipfile.lock
+
+# PEP 582
+__pypackages__/
+
+# Celery
+celerybeat-schedule
+celerybeat.pid
+
+# mypy
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# Pyre
+.pyre/
+
+# pytype
+.pytype/
+
+# Cython debug symbols
+cython_debug/
+
+# ===================================
+# Node.js / JavaScript
+# ===================================
 node_modules/
 */node_modules/
+**/node_modules/
 */frontend/node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+package-lock.json
+.turbo/
+
+# Frontend builds
 */frontend/dist/
 dist/
 build/
+.next/
+out/
 
-# Python cache & build artifacts
-__pycache__/
-*/__pycache__/
-*/*/__pycache__/
-*/*/*/__pycache__/
-*.py[cod]
-*$py.class
-*.so
-.pytest_cache/
-.coverage
-htmlcov/
-.tox/
+# ===================================
+# Scraped Data & Output
+# ===================================
+output/
+*/output/
+**/output/
+data/
+*/data/
+downloads/
+scraped/
+results/
+export/
+backup/
+temp/
+tmp/
+cache/
+scratch/
+*/scratch/
 
-# Environment files and credentials
-.env
-.env.local
-.env.*.local
-*.env
-!.env.example
+# Keep specific output files if needed
+!sandbox/app/data/
+!**/app/data/
+
+# ===================================
+# Logs & Debug Files
+# ===================================
 *.log
+logs/
+log/
+*.log.*
+debug_page.html
+raw.json
+debug/
+*.debug
+error.txt
+trace.txt
+crawl_logs.txt
+err_*.txt
+rpt.txt
+scan_report.txt
 
-# OS & Editor files
-.DS_Store
-Thumbs.db
-desktop.ini
+# ===================================
+# Screenshots & Media Files
+# ===================================
+Screenshots/
+screenshots/
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.bmp
+*.ico
+*.svg
+*.webp
+*.mp4
+*.avi
+*.mov
+*.wmv
+*.flv
+*.mp3
+*.wav
+*.ogg
+*.aac
+
+# Document files (often test/temporary)
+*.docx
+*.doc
+*.pdf
+*.pptx
+*.ppt
+*.xls
+*.xlsx
+
+# ===================================
+# HTML, JSON & XML (scraped content)
+# ===================================
+*.html
+!gui/static/**/*.html
+!**/frontend/index.html
+!**/frontend/src/**/*.html
+*.htm
+
+# JSON files (mostly scraped/generated)
+*.json
+!requirements.json
+!package.json
+!tsconfig.json
+!.eslintrc.json
+!.prettierrc.json
+!manifest.json
+!**/app/data/*.json
+!config.json
+
+*.xml
+!pom.xml
+
+# ===================================
+# IDEs & Editors
+# ===================================
+# VSCode
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+
+# Kiro
+.kiro/
+*/.kiro/
+!.kiro/specs/
+
+# JetBrains (PyCharm, IntelliJ, etc.)
 .idea/
+*.iml
+*.ipr
+*.iws
+out/
+
+# Sublime Text
+*.sublime-project
+*.sublime-workspace
+*.tmlanguage.cache
+*.tmPreferences.cache
+*.stTheme.cache
+
+# Vim
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+[._]s[a-rt-v][a-z]
+[._]ss[a-gi-z]
+[._]sw[a-p]
 *.swp
 *.swo
+*.swn
+*~
+Session.vim
+.netrwhist
+tags
 
-# Local database caches
+# Emacs
+\#*\#
+.\#*
+*.elc
+auto-save-list
+tramp
+.~lock.*
+
+# Aider AI
+.aider*
+
+# ===================================
+# Operating System
+# ===================================
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.DocumentRevisions-V100
+.fseventsd
+.Spotlight-V100
+.TemporaryItems
+.Trashes
+.VolumeIcon.icns
+.com.apple.timemachine.donotpresent
+.AppleDB
+.AppleDesktop
+Network Trash Folder
+Temporary Items
+.apdisk
+
+# Windows
+Thumbs.db
+Thumbs.db:encryptable
+ehthumbs.db
+ehthumbs_vista.db
+*.stackdump
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.cab
+*.msi
+*.msix
+*.msm
+*.msp
+*.lnk
+desktop.ini
+
+# Linux
+.fuse_hidden*
+.directory
+.Trash-*
+.nfs*
+
+# ===================================
+# Database
+# ===================================
+*.db
+*.sqlite
 *.sqlite3
+*.db-shm
+*.db-wal
+*.sql
+*.dump
 pgdata/
 redisdata/
 miniodata/
 
-# Large model weights / archives
+# ===================================
+# Docker
+# ===================================
+.dockerignore
+
+# ===================================
+# Archives & Compressed Files
+# ===================================
+*.zip
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+*.bz2
+*.xz
+*.tar
+
+# ===================================
+# ML Models & Large Files
+# ===================================
 *.bin
 *.pt
 *.onnx
-*.tar.gz
-*.zip
-*.7z
+*.h5
+*.pkl
+*.pickle
+*.model
+ollama_models/
+
+# ===================================
+# Backup & Temporary Files
+# ===================================
+*.bak
+*.backup
+*.old
+*.orig
+*.save
+*.tmp
+.*.tmp
+
+# ===================================
+# Agent Skills & Customizations
+# ===================================
+.agent/
+.agents/
+.agent/skills/ui-ux-pro-max/
+design_system*.md
+gui/design_system*.md
+
+# ===================================
+# Social Media Platform Folders
+# ===================================
+# Platform-specific session directories
+SocialSherlock/
+scrapper/
+
+# ===================================
+# Translations
+# ===================================
+*.mo
+*.pot

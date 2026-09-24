@@ -252,6 +252,15 @@ def save_post_isolated(platform: str, username: str, post: Post, base_output_dir
     _atomic_write_text(details_path, json.dumps(post_dict, indent=2, ensure_ascii=False))
     _atomic_write_text(comments_path, json.dumps(comments_list, indent=2, ensure_ascii=False))
         
+    # Asynchronously / non-blockingly index into Vault FTS5 search index
+    try:
+        from utils.search_index import get_vault_index
+        index_dict = dict(post_dict)
+        index_dict["comments"] = comments_list
+        get_vault_index(base_output_dir).index_post(platform, username, index_dict)
+    except Exception:
+        pass
+
     return post_dir
 
 def is_post_scraped(platform: str, username: str, post_id_or_shortcode: str, base_output_dir: str) -> bool:

@@ -6,8 +6,17 @@ import {
   Zap, 
   ZoomIn, 
   ZoomOut, 
-  RotateCcw
+  RotateCcw,
+  Play,
+  Pause,
+  SkipForward,
+  Award,
 } from 'lucide-react';
+
+const COMMUNITY_PALETTE = [
+  '#38bdf8', '#a855f7', '#10b981', '#f59e0b', 
+  '#ec4899', '#06b6d4', '#f97316', '#6366f1'
+];
 
 export default function CytoscapeGraph({ graphData, onNodeClick }) {
   const containerRef = useRef(null);
@@ -22,6 +31,72 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
   useEffect(() => {
     floatingRef.current = floatingEnabled;
   }, [floatingEnabled]);
+
+  // Cascade Timeline Playback State
+  const [cascadePlaying, setCascadePlaying] = useState(false);
+  const [cascadeStep, setCascadeStep] = useState(0);
+
+  // Cascade playback progression effect
+  useEffect(() => {
+    let interval = null;
+    if (cascadePlaying && cyRef.current) {
+      interval = setInterval(() => {
+        setCascadeStep((prev) => {
+          const cy = cyRef.current;
+          if (!cy) return prev;
+          const allNodes = cy.nodes();
+          const next = prev + 1;
+          if (next >= allNodes.length) {
+            setCascadePlaying(false);
+            allNodes.style({ opacity: 1 });
+            cy.edges().style({ opacity: 1 });
+            return allNodes.length;
+          }
+          allNodes.forEach((node, idx) => {
+            if (idx <= next) {
+              node.style({ opacity: 1 });
+            } else {
+              node.style({ opacity: 0.1 });
+            }
+          });
+          cy.edges().forEach((edge) => {
+            const src = edge.source();
+            const tgt = edge.target();
+            if (src.style('opacity') > 0.5 && tgt.style('opacity') > 0.5) {
+              edge.style({ opacity: 1 });
+            } else {
+              edge.style({ opacity: 0.05 });
+            }
+          });
+          return next;
+        });
+      }, 700);
+    }
+    return () => {
+      if (interval) clearInterval(interval);
+    };
+  }, [cascadePlaying]);
+
+  const handleToggleCascade = () => {
+    if (!cyRef.current) return;
+    if (!cascadePlaying) {
+      if (cascadeStep >= (cyRef.current.nodes().length - 1)) {
+        setCascadeStep(0);
+      }
+      setCascadePlaying(true);
+    } else {
+      setCascadePlaying(false);
+    }
+  };
+
+  const handleResetCascade = () => {
+    setCascadePlaying(false);
+    setCascadeStep(0);
+    if (cyRef.current) {
+      cyRef.current.nodes().style({ opacity: 1 });
+      cyRef.current.edges().style({ opacity: 1 });
+    }
+  };
 
   // Recenter / Fit graph
   const handleFit = useCallback(() => {
@@ -107,17 +182,23 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
       animFrameRef.current = null;
     }
 
-    // Convert nodes to cytoscape format
-    const cyNodes = graphData.nodes.map((n) => ({
-      data: {
-        id: n.id,
-        label: n.label || n.id,
-        category: n.category || 'entity',
-        color: n.color || '#38bdf8',
-        size: Math.max(18, Math.min(46, (n.degree || 1) * 8 + 14)),
-        metadata: n.metadata || {},
-      },
-    }));
+    // Convert nodes to cytoscape format with KOL & Community coloring
+    const cyNodes = graphData.nodes.map((n) => {
+      const isKol = n.is_kol || (n.kol_score && n.kol_score > 3.0) || (n.degree && n.degree >= 5) || n.tier === 'MACRO_INFLUENCER';
+      const cColor = n.community_id !== undefined ? COMMUNITY_PALETTE[Math.abs(n.community_id) % COMMUNITY_PALETTE.length] : (n.color || '#38bdf8');
+      return {
+        data: {
+          id: n.id,
+          label: isKol ? `👑 ${n.label || n.id}` : (n.label || n.id),
+          category: n.category || 'entity',
+          color: cColor,
+          size: Math.max(18, Math.min(52, (n.degree || 1) * 7 + (isKol ? 22 : 14))),
+          metadata: n.metadata || {},
+          isKOL: isKol,
+          kol_score: n.kol_score || 0,
+        },
+      };
+    });
 
     // Convert edges to cytoscape format
     const cyEdges = (graphData.edges || []).map((e) => ({
@@ -163,6 +244,14 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
               'text-background-shape': 'roundrectangle',
               'transition-property': 'opacity, border-color, border-width, box-shadow',
               'transition-duration': '0.2s',
+            },
+          },
+          {
+            selector: 'node[?isKOL]',
+            style: {
+              'border-color': '#f59e0b',
+              'border-width': 3.5,
+              'box-shadow': '0 0 24px rgba(245, 158, 11, 0.8)',
             },
           },
           {
@@ -679,6 +768,32 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
             onMouseLeave={(e) => { e.currentTarget.style.color = '#b0d1c6'; }}
           >
             <ZoomOut size={13} />
+          </button>
+
+          <div style={{ width: '1px', height: '16px', backgroundColor: 'rgba(255, 255, 255, 0.12)', margin: '0 2px' }} />
+
+          {/* Cascade Dissemination Player */}
+          <button
+            onClick={handleToggleCascade}
+            title={cascadePlaying ? "Pause Cascade Replay" : "Play Chronological Cascade"}
+            style={{
+              padding: '6px 10px',
+              borderRadius: '6px',
+              border: '1px solid',
+              borderColor: cascadePlaying ? '#f59e0b' : 'rgba(245, 158, 11, 0.4)',
+              backgroundColor: cascadePlaying ? 'rgba(245, 158, 11, 0.2)' : 'rgba(245, 158, 11, 0.08)',
+              color: '#f59e0b',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+              fontSize: '11px',
+              fontWeight: 700,
+              transition: 'all 0.2s ease',
+            }}
+          >
+            {cascadePlaying ? <Pause size={12} /> : <Play size={12} />}
+            <span>{cascadePlaying ? `Cascade ${cascadeStep}` : 'Replay Cascade'}</span>
           </button>
         </div>
       </div>

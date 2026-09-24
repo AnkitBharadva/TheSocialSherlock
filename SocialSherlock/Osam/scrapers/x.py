@@ -644,12 +644,18 @@ class XScraper(BaseScraper):
                 page.wait_for_timeout(2500)
 
         # Fetch profile page
-        response = self.fetch_with_retry(
-            profile_url,
-            is_block_func=check_x_block,
-            page_setup=page_setup_callback,
-            page_action=page_action_callback
-        )
+        try:
+            response = self.fetch_with_retry(
+                profile_url,
+                is_block_func=check_x_block,
+                page_setup=page_setup_callback,
+                page_action=page_action_callback
+            )
+        except Exception as ex:
+            if captured_data["user"]:
+                self.logger.warning(f"Profile fetch encountered notice ({ex}), but user profile was captured.")
+            else:
+                raise ex
 
         if not captured_data["user"]:
             raise ProfileNotFoundError(f"User @{clean_user} not found on X or profile is unavailable.")
@@ -984,12 +990,20 @@ class XScraper(BaseScraper):
         return list(top_comments_map.values())
 
     def scrape_hashtag(self, hashtag: str) -> Dict[str, Any]:
-        """Scrape X (Twitter) posts by hashtag search stream."""
+        """Scrape X (Twitter) posts by hashtag or keyword search stream."""
+        import urllib.parse
         self.stats["attempted"] += 1
         clean_tag = hashtag.lstrip("#").strip()
-        search_url = f"https://x.com/search?q=%23{clean_tag}&f=live"
+        clean_tag = re.sub(r'\s+', ' ', clean_tag)
         
-        self.logger.info(f"Starting X hashtag scrape for: #{clean_tag}")
+        is_explicit_tag = hashtag.strip().startswith("#") and " " not in clean_tag
+        if is_explicit_tag:
+            encoded_q = f"%23{urllib.parse.quote(clean_tag)}"
+        else:
+            encoded_q = urllib.parse.quote(clean_tag)
+
+        search_url = f"https://x.com/search?q={encoded_q}&f=live"
+        self.logger.info(f"Starting X search scrape for: {'#' + clean_tag if is_explicit_tag else clean_tag} via {search_url}")
 
         captured_tweets = []
 
@@ -1040,6 +1054,16 @@ class XScraper(BaseScraper):
             page_action=page_action_callback
         )
 
+        # Fallback to Top search if Live search returned 0
+        if not captured_tweets:
+            top_search_url = f"https://x.com/search?q={encoded_q}"
+            self.logger.info(f"Live search returned 0 tweets. Falling back to Top search: {top_search_url}")
+            self.fetch_with_retry(
+                top_search_url,
+                is_block_func=check_x_block,
+                page_action=page_action_callback
+            )
+
         seen_ids = set()
         posts_list: List[Post] = []
 
@@ -1051,15 +1075,17 @@ class XScraper(BaseScraper):
                 seen_ids.add(post_obj.post_id)
                 posts_list.append(post_obj)
 
+        safe_tag = re.sub(r'[^a-zA-Z0-9_]', '_', clean_tag)
+        prefix = "hashtag" if is_explicit_tag else "search"
         dummy_identity = Identity(
-            username=f"hashtag_{clean_tag}",
-            full_name=f"Hashtag #{clean_tag}",
+            username=f"{prefix}_{safe_tag}",
+            full_name=f"#{clean_tag}" if is_explicit_tag else f"Search: {clean_tag}",
             user_id="0",
             profile_pic_url=None,
-            account_type="hashtag"
+            account_type="hashtag" if is_explicit_tag else "search"
         )
         dummy_biostats = BioStats(
-            bio=f"Posts tagged with #{clean_tag}",
+            bio=f"Posts matching {'#' + clean_tag if is_explicit_tag else clean_tag}",
             post_count=len(posts_list),
             scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
         )
@@ -1083,7 +1109,18 @@ class XScraper(BaseScraper):
         self.logger.info(f"[Producer] Discovering tweets for {'hashtag #' + clean_name if hashtag else '@' + clean_name}...")
 
         if hashtag:
-            # Hashtag discovery — intercept SearchTimeline GraphQL for tweet IDs
+            import urllib.parse
+            # Hashtag / Keyword search discovery — intercept SearchTimeline GraphQL for tweet IDs
+            clean_tag = re.sub(r'\s+', ' ', clean_name)
+            is_explicit_tag = target.strip().startswith("#") and " " not in clean_tag
+            if is_explicit_tag:
+                encoded_q = f"%23{urllib.parse.quote(clean_tag)}"
+            else:
+                encoded_q = urllib.parse.quote(clean_tag)
+
+            search_url = f"https://x.com/search?q={encoded_q}&f=live"
+            self.logger.info(f"[Producer] Starting X search discovery for: {'#' + clean_tag if is_explicit_tag else clean_tag} via {search_url}")
+
             captured_tweets = []
 
             def hashtag_page_action(page):
@@ -1108,8 +1145,8 @@ class XScraper(BaseScraper):
                             found = extract_tweet_results(json_body)
                             for tw in found:
                                 captured_tweets.append(tw)
-                    except Exception:
-                        pass
+                    except Exception as ex:
+                        self.logger.debug(f"Error intercepting SearchTimeline in discover_posts: {ex}")
 
                 page.on("response", on_response)
                 page.wait_for_timeout(3500)
@@ -1126,8 +1163,13 @@ class XScraper(BaseScraper):
                     page.evaluate("window.scrollBy(0, 2500)")
                     page.wait_for_timeout(2500)
 
-            search_url = f"https://x.com/search?q=%23{clean_name}&f=live"
             self.fetch_with_retry(search_url, is_block_func=check_x_block, page_action=hashtag_page_action)
+
+            # Fallback to Top search if Live search returned 0 tweets
+            if not captured_tweets:
+                top_search_url = f"https://x.com/search?q={encoded_q}"
+                self.logger.info(f"[Producer] Live search returned 0 tweets. Falling back to Top search: {top_search_url}")
+                self.fetch_with_retry(top_search_url, is_block_func=check_x_block, page_action=hashtag_page_action)
 
             seen_ids = set()
             tweet_ids = []
@@ -1139,20 +1181,22 @@ class XScraper(BaseScraper):
                 if len(tweet_ids) >= self.max_posts:
                     break
 
+            safe_tag = re.sub(r'[^a-zA-Z0-9_]', '_', clean_tag)
+            prefix = "hashtag" if is_explicit_tag else "search"
             dummy_identity = Identity(
-                username=f"hashtag_{clean_name}",
-                full_name=f"Hashtag #{clean_name}",
+                username=f"{prefix}_{safe_tag}",
+                full_name=f"#{clean_tag}" if is_explicit_tag else f"Search: {clean_tag}",
                 user_id="0",
                 profile_pic_url=None,
-                account_type="hashtag"
+                account_type="hashtag" if is_explicit_tag else "search"
             )
             dummy_biostats = BioStats(
-                bio=f"Posts tagged with #{clean_name}",
+                bio=f"Posts matching {'#' + clean_tag if is_explicit_tag else clean_tag}",
                 post_count=len(tweet_ids),
                 scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             )
             profile_obj = UserProfile(identity=dummy_identity, bio_stats=dummy_biostats, posts=[])
-            self.logger.info(f"[Producer] Hashtag discovery complete. Found {len(tweet_ids)} tweet IDs.")
+            self.logger.info(f"[Producer] Search/hashtag discovery complete. Found {len(tweet_ids)} tweet IDs.")
             return profile_obj, tweet_ids
 
         # --- Profile discovery (non-hashtag) ---
@@ -1162,6 +1206,30 @@ class XScraper(BaseScraper):
             "user": None,
             "timeline_tweets": [],
         }
+        seen_ids = set()
+        tweet_ids = []
+
+        def extract_tweet_results(node):
+            res = []
+            if isinstance(node, dict):
+                if "tweet_results" in node and isinstance(node["tweet_results"], dict) and node["tweet_results"].get("result"):
+                    res.append(node["tweet_results"])
+                for k, v in node.items():
+                    if k != "tweet_results":
+                        res.extend(extract_tweet_results(v))
+            elif isinstance(node, list):
+                for item in node:
+                    res.extend(extract_tweet_results(item))
+            return res
+
+        def process_tweet_node(tw_node):
+            try:
+                post_obj = self._parse_tweet_object(tw_node, clean_name)
+                if post_obj and post_obj.post_id and post_obj.post_id not in seen_ids:
+                    seen_ids.add(post_obj.post_id)
+                    tweet_ids.append(post_obj.post_id)
+            except Exception:
+                pass
 
         def page_setup_callback(page):
             def on_response(response):
@@ -1174,76 +1242,96 @@ class XScraper(BaseScraper):
                         json_body = response.json()
                         captured_data["user"] = json_body.get("data", {}).get("user", {}).get("result", {})
 
-                    elif any(kw in url for kw in ("UserTweets", "UserOriginalsTimeline", "UserTweetsAndReplies", "ProfileTimeline", "UserMedia", "UserReplies", "Timeline")) and "UserByScreenName" not in url:
+                    elif any(kw in url for kw in ("UserTweets", "UserOriginalsTimeline", "UserTweetsAndReplies", "ProfileTimeline", "UserMedia", "UserReplies", "Timeline", "SearchTimeline")) and "UserByScreenName" not in url:
                         json_body = response.json()
                         user_obj = json_body.get("data", {}).get("user", {}).get("result", {})
                         if not captured_data["user"] and user_obj:
                             captured_data["user"] = user_obj
 
-                        def extract_tweet_results(node):
-                            res = []
-                            if isinstance(node, dict):
-                                if "tweet_results" in node and isinstance(node["tweet_results"], dict) and node["tweet_results"].get("result"):
-                                    res.append(node["tweet_results"])
-                                for k, v in node.items():
-                                    if k != "tweet_results":
-                                        res.extend(extract_tweet_results(v))
-                            elif isinstance(node, list):
-                                for item in node:
-                                    res.extend(extract_tweet_results(item))
-                            return res
-
                         found = extract_tweet_results(json_body)
                         for tw in found:
                             captured_data["timeline_tweets"].append(tw)
+                            process_tweet_node(tw)
 
                 except Exception as ex:
                     self.logger.debug(f"[Producer] Error parsing response: {ex}")
 
             page.on("response", on_response)
 
-        dom_tweet_ids = []
-
-        def page_action_callback(page):
-            page.wait_for_timeout(3500)
-            last_count = 0
-            stuck_count = 0
-            while len(captured_data["timeline_tweets"]) < self.max_posts and stuck_count < 10:
-                current = len(captured_data["timeline_tweets"])
-                if current == last_count:
-                    stuck_count += 1
-                else:
-                    stuck_count = 0
-                    last_count = current
-                page.evaluate("window.scrollBy(0, 2500)")
-                page.wait_for_timeout(2500)
-
-            # DOM fallback to extract status tweet IDs
+        def harvest_dom_ids(page):
             try:
-                found_dom_ids = page.evaluate("""() => {
+                found_ids = page.evaluate("""(uname) => {
                     const links = Array.from(document.querySelectorAll('a[href*="/status/"]'));
                     const ids = [];
+                    const uLow = uname.toLowerCase();
                     for (const a of links) {
-                        const m = a.href.match(/status\\/(\\d+)/);
+                        const href = (a.getAttribute('href') || "").toLowerCase();
+                        const m = href.match(/\\/status\\/(\\d+)/);
                         if (m && m[1] && !ids.includes(m[1])) {
-                            ids.push(m[1]);
+                            // Prioritize status links containing user's handle, or include all status links on profile
+                            if (href.includes('/' + uLow + '/status/') || !href.startsWith('/i/')) {
+                                ids.push(m[1]);
+                            }
                         }
                     }
                     return ids;
-                }""")
-                if found_dom_ids:
-                    for did in found_dom_ids:
-                        if did not in dom_tweet_ids:
-                            dom_tweet_ids.append(did)
-            except Exception as e:
-                self.logger.debug(f"[Producer] Error extracting DOM tweet links: {e}")
+                }""", clean_name)
+                for did in (found_ids or []):
+                    if did not in seen_ids:
+                        seen_ids.add(did)
+                        tweet_ids.append(did)
+            except Exception:
+                pass
 
-        self.fetch_with_retry(
-            profile_url,
-            is_block_func=check_x_block,
-            page_setup=page_setup_callback,
-            page_action=page_action_callback
-        )
+        def create_scroll_action(target_max):
+            def page_action(page):
+                page.wait_for_timeout(3000)
+                harvest_dom_ids(page)
+                last_len = len(tweet_ids)
+                stuck = 0
+                max_stuck = 12
+
+                while len(tweet_ids) < target_max and stuck < max_stuck:
+                    page.evaluate("window.scrollBy(0, 2500)")
+                    page.wait_for_timeout(1600)
+                    harvest_dom_ids(page)
+
+                    page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                    page.wait_for_timeout(1800)
+                    harvest_dom_ids(page)
+
+                    cur_len = len(tweet_ids)
+                    if cur_len == last_len:
+                        stuck += 1
+                        # Jiggle scroll: scroll up slightly then back down to wake Twitter's virtual scroll observer
+                        if stuck % 3 == 0:
+                            page.evaluate("window.scrollBy(0, -700)")
+                            page.wait_for_timeout(800)
+                            page.evaluate("window.scrollTo(0, document.body.scrollHeight)")
+                            page.wait_for_timeout(1500)
+                            harvest_dom_ids(page)
+                    else:
+                        stuck = 0
+                        last_len = cur_len
+
+            return page_action
+
+        # Phase 1: Main timeline
+        try:
+            self.fetch_with_retry(
+                profile_url,
+                is_block_func=check_x_block,
+                page_setup=page_setup_callback,
+                page_action=create_scroll_action(self.max_posts)
+            )
+        except Exception as ex:
+            if captured_data["user"] or tweet_ids:
+                self.logger.warning(
+                    f"[Producer] Main timeline navigation encountered notice ({ex}), "
+                    f"but user profile and {len(tweet_ids)} tweets were captured. Continuing..."
+                )
+            else:
+                raise ex
 
         if not captured_data["user"]:
             raise ProfileNotFoundError(f"User @{clean_name} not found on X or profile is unavailable.")
@@ -1251,60 +1339,51 @@ class XScraper(BaseScraper):
         user_identity = self._parse_user_object(captured_data["user"], clean_name)
         bio_stats = self._parse_bio_stats(captured_data["user"])
 
-        # Extract tweet IDs only — NO comment scraping here
-        seen_ids = set()
-        tweet_ids = []
-        for tweet_node in captured_data["timeline_tweets"]:
-            try:
-                post_obj = self._parse_tweet_object(tweet_node, clean_name)
-                if post_obj and post_obj.post_id not in seen_ids:
-                    seen_ids.add(post_obj.post_id)
-                    tweet_ids.append(post_obj.post_id)
-                if len(tweet_ids) >= self.max_posts:
-                    break
-            except Exception as pe:
-                self.logger.debug(f"[Producer] Error parsing timeline tweet node: {pe}")
+        # Process any remaining GraphQL tweet nodes captured
+        for tw in captured_data["timeline_tweets"]:
+            process_tweet_node(tw)
 
-        # DOM fallback if GraphQL yielded fewer than max_posts
-        if len(tweet_ids) < self.max_posts and dom_tweet_ids:
-            for did in dom_tweet_ids:
-                if did not in seen_ids:
-                    seen_ids.add(did)
-                    tweet_ids.append(did)
-                if len(tweet_ids) >= self.max_posts:
-                    break
-
-        # If not enough, try with_replies tab
+        # Phase 2: with_replies tab if more posts needed
         if len(tweet_ids) < self.max_posts:
-            self.logger.info(f"[Producer] Fetching additional tweets from @{clean_name}/with_replies...")
+            self.logger.info(f"[Producer] Discovered {len(tweet_ids)} tweets from main tab (target: {self.max_posts}). Fetching from @{clean_name}/with_replies...")
             replies_url = f"https://x.com/{clean_name}/with_replies"
             try:
                 self.fetch_with_retry(
                     replies_url,
                     is_block_func=check_x_block,
                     page_setup=page_setup_callback,
-                    page_action=page_action_callback
+                    page_action=create_scroll_action(self.max_posts)
                 )
-                for tweet_node in captured_data["timeline_tweets"]:
-                    try:
-                        post_obj = self._parse_tweet_object(tweet_node, clean_name)
-                        if post_obj and post_obj.post_id not in seen_ids:
-                            seen_ids.add(post_obj.post_id)
-                            tweet_ids.append(post_obj.post_id)
-                        if len(tweet_ids) >= self.max_posts:
-                            break
-                    except Exception as pe:
-                        self.logger.debug(f"[Producer] Error parsing with_replies tweet node: {pe}")
-
-                if len(tweet_ids) < self.max_posts and dom_tweet_ids:
-                    for did in dom_tweet_ids:
-                        if did not in seen_ids:
-                            seen_ids.add(did)
-                            tweet_ids.append(did)
-                        if len(tweet_ids) >= self.max_posts:
-                            break
             except Exception as ex:
                 self.logger.debug(f"[Producer] Could not fetch with_replies: {ex}")
+
+        # Phase 3: media tab if more posts needed
+        if len(tweet_ids) < self.max_posts:
+            self.logger.info(f"[Producer] Discovered {len(tweet_ids)} tweets so far (target: {self.max_posts}). Fetching from @{clean_name}/media...")
+            media_url = f"https://x.com/{clean_name}/media"
+            try:
+                self.fetch_with_retry(
+                    media_url,
+                    is_block_func=check_x_block,
+                    page_setup=page_setup_callback,
+                    page_action=create_scroll_action(self.max_posts)
+                )
+            except Exception as ex:
+                self.logger.debug(f"[Producer] Could not fetch media: {ex}")
+
+        # Phase 4: Full Search timeline via from:{clean_name} if still fewer than max_posts
+        if len(tweet_ids) < self.max_posts:
+            self.logger.info(f"[Producer] Discovered {len(tweet_ids)} tweets so far (target: {self.max_posts}). Searching complete history via from:{clean_name}...")
+            search_url = f"https://x.com/search?q=from%3A{clean_name}&f=live"
+            try:
+                self.fetch_with_retry(
+                    search_url,
+                    is_block_func=check_x_block,
+                    page_setup=page_setup_callback,
+                    page_action=create_scroll_action(self.max_posts)
+                )
+            except Exception as ex:
+                self.logger.debug(f"[Producer] Could not search from:{clean_name}: {ex}")
 
         profile_obj = UserProfile(
             identity=user_identity,
@@ -1312,9 +1391,10 @@ class XScraper(BaseScraper):
             posts=[]  # Empty — Workers will fill per-post data
         )
 
+        final_tweet_ids = tweet_ids[:self.max_posts]
         self.stats["succeeded"] += 1
-        self.logger.info(f"[Producer] Discovery complete for @{clean_name}: {len(tweet_ids)} tweet IDs collected.")
-        return profile_obj, tweet_ids
+        self.logger.info(f"[Producer] Discovery complete for @{clean_name}: {len(final_tweet_ids)} tweet IDs collected.")
+        return profile_obj, final_tweet_ids
 
     def scrape_post(self, target_username: str, post_id: str, page) -> Post:
         """Fetch and parse details for a single X tweet via post ID using an open browser page context."""
@@ -1427,6 +1507,7 @@ class XScraper(BaseScraper):
 
         discovered_users: List[UserNetworkItem] = []
         captured_user_nodes = []
+        dom_users = []
 
         def page_setup_callback(page):
             def on_response(response):
@@ -1450,12 +1531,66 @@ class XScraper(BaseScraper):
             page.on("response", on_response)
 
         def page_action_callback(page):
+            nonlocal dom_users
             page.wait_for_timeout(3000)
-            for _ in range(max(2, max_users // 15)):
-                if len(captured_user_nodes) >= max_users:
+            
+            js_dom_users = """
+            () => {
+                const users = [];
+                const cells = document.querySelectorAll('div[data-testid="UserCell"]');
+                cells.forEach(cell => {
+                    let handle = "";
+                    const atSpans = Array.from(cell.querySelectorAll('span'));
+                    const handleSpan = atSpans.find(s => s.textContent && s.textContent.trim().startsWith('@'));
+                    if (handleSpan) {
+                        handle = handleSpan.textContent.trim().replace(/^@/, '');
+                    } else {
+                        const profileLink = cell.querySelector('a[role="link"][href^="/"]');
+                        if (profileLink) {
+                            const href = profileLink.getAttribute('href') || "";
+                            const clean = href.replace(/^\\//, '').split('/')[0].split('?')[0];
+                            if (clean && !['home', 'explore', 'notifications', 'messages', 'i'].includes(clean.toLowerCase())) {
+                                handle = clean;
+                            }
+                        }
+                    }
+                    if (!handle) return;
+
+                    let name = "";
+                    for (const s of atSpans) {
+                        const t = s.textContent?.trim() || "";
+                        if (t && !t.startsWith('@') && !['Follow', 'Following', 'Follows you', 'Pending'].includes(t)) {
+                            name = t;
+                            break;
+                        }
+                    }
+
+                    const img = cell.querySelector('img[src*="profile_images"]')?.getAttribute('src') || "";
+                    const bioEl = cell.querySelector('div[dir="auto"]:not(:first-child)');
+                    const bio = bioEl ? bioEl.textContent?.trim() : "";
+                    const isVerified = Boolean(cell.querySelector('svg[data-testid="icon-verified"]'));
+
+                    users.push({
+                        username: handle,
+                        fullName: name || handle,
+                        pfp: img,
+                        bio: bio,
+                        isVerified: isVerified
+                    });
+                });
+                return users;
+            }
+            """
+            scroll_rounds = max(2, min(12, (max_users + 7) // 8))
+            for _ in range(scroll_rounds):
+                batch = page.evaluate(js_dom_users) or []
+                for b in batch:
+                    if not any(d["username"].lower() == b["username"].lower() for d in dom_users):
+                        dom_users.append(b)
+                if len(captured_user_nodes) >= max_users and len(dom_users) >= max_users:
                     break
                 page.evaluate("window.scrollBy(0, 2000)")
-                page.wait_for_timeout(2000)
+                page.wait_for_timeout(1800)
 
         try:
             self.fetch_with_retry(
@@ -1468,28 +1603,73 @@ class XScraper(BaseScraper):
             self.logger.warning(f"Error fetching network for @{clean_user}: {e}")
 
         seen_uids = set()
+        seen_unames = set()
+
         for u_node in captured_user_nodes:
             if len(discovered_users) >= max_users:
                 break
-            legacy = u_node.get("legacy", {})
-            uid = str(u_node.get("rest_id") or legacy.get("id_str") or "")
-            uname = legacy.get("screen_name") or ""
-            if uid and uid not in seen_uids:
-                seen_uids.add(uid)
+            
+            # Deep unwrap nested user results
+            node = u_node.get("result", u_node) if isinstance(u_node, dict) else {}
+            core = node.get("core", {})
+            core_res = core.get("user_results", {}).get("result", {})
+            legacy = node.get("legacy") or core_res.get("legacy") or {}
+
+            uid = str(node.get("rest_id") or core_res.get("rest_id") or legacy.get("id_str") or "")
+            uname = (
+                legacy.get("screen_name")
+                or core.get("screen_name")
+                or node.get("screen_name")
+                or ""
+            ).strip().lstrip("@")
+
+            if not uname and uid:
+                # Look up in DOM users by uid if possible
+                uname = f"user_{uid}"
+
+            if not uname:
+                continue
+
+            fname = legacy.get("name") or core.get("name") or node.get("name") or uname
+
+            if uname.lower() not in seen_unames:
+                seen_unames.add(uname.lower())
+                if uid:
+                    seen_uids.add(uid)
                 avatar = get_high_res_avatar(legacy.get("profile_image_url_https"))
                 discovered_users.append(UserNetworkItem(
-                    user_id=uid,
+                    user_id=uid or uname,
                     username=uname,
-                    full_name=legacy.get("name"),
+                    full_name=fname,
                     profile_pic_url=avatar,
                     bio=legacy.get("description"),
-                    is_verified=bool(legacy.get("verified") or u_node.get("is_blue_verified")),
+                    is_verified=bool(legacy.get("verified") or node.get("is_blue_verified")),
                     followers_count=legacy.get("followers_count", 0),
                     following_count=legacy.get("friends_count", 0),
                     relationship_type=network_type,
                     scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                 ))
 
+        # Merge DOM-extracted users if GraphQL yielded fewer than max_users
+        if len(discovered_users) < max_users and dom_users:
+            for du in dom_users:
+                if len(discovered_users) >= max_users:
+                    break
+                d_uname = du.get("username", "").strip().lstrip("@")
+                if d_uname and d_uname.lower() not in seen_unames:
+                    seen_unames.add(d_uname.lower())
+                    discovered_users.append(UserNetworkItem(
+                        user_id=d_uname,
+                        username=d_uname,
+                        full_name=du.get("fullName") or d_uname,
+                        profile_pic_url=du.get("pfp"),
+                        bio=du.get("bio"),
+                        is_verified=bool(du.get("isVerified")),
+                        relationship_type=network_type,
+                        scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                    ))
+
+        self.logger.info(f"Retrieved {len(discovered_users)} {network_type} for @{clean_user}")
         return discovered_users
 
     def scrape_likes(self, username: str, max_posts: int = 20) -> List[Post]:

@@ -38,10 +38,18 @@ BOT_HANDLE_REGEX = re.compile(r"^[a-zA-Z]+[_-]?\d{4,}$")
 
 
 class CommentIntelligenceAnalyzer:
-    """Analyzes sentiment, toxicity, and bot coordination signals."""
+    """Analyzes sentiment, toxicity, bot coordination signals, and nuanced emotions."""
 
     def analyze_comment(self, text: str, author_handle: str = "") -> Dict[str, Any]:
-        """Analyze a single comment text and author handle."""
+        """Analyze a single comment with multi-dimensional emotion scoring and bot detection."""
+        from app.services.analysis.emotion_engine import emotion_engine
+
+        # Multi-dimensional emotion scoring
+        emo_res = emotion_engine.analyze_text(text, author_handle)
+        emotion_scores = emo_res["emotion_scores"]
+        primary_emotion = emo_res["primary_emotion"]
+
+        # Word-level seed lexicon
         words = re.findall(r"\b\w+\b", text.lower())
         total_words = max(len(words), 1)
 
@@ -49,34 +57,37 @@ class CommentIntelligenceAnalyzer:
         neg_count = sum(1 for w in words if w in NEGATIVE_SEEDS)
         toxic_count = sum(1 for w in words if w in TOXIC_SEEDS)
 
-        # Sentiment: balance between positive and negative seeds scaled by word count
-        raw_sentiment = (pos_count - neg_count) / max((pos_count + neg_count + 1), 1)
+        # Legacy sentiment balance, fused with supportive/against emotion vectors
+        pos_signal = (pos_count / max(pos_count + neg_count + 1, 1)) + emotion_scores["supportive"] * 0.5 + emotion_scores["excitement"] * 0.3
+        neg_signal = (neg_count / max(pos_count + neg_count + 1, 1)) + emotion_scores["against"] * 0.5 + emotion_scores["anxiety"] * 0.3 + emotion_scores["sarcasm"] * 0.2
+        raw_sentiment = pos_signal - neg_signal
         sentiment_score = round(max(min(raw_sentiment, 1.0), -1.0), 2)
 
-        # Toxicity score between 0.0 and 1.0
-        toxicity_score = round(min((toxic_count * 0.35) + (neg_count * 0.1), 1.0), 2)
+        # Toxicity score
+        toxicity_score = round(min((toxic_count * 0.35) + (neg_count * 0.1) + (emotion_scores["against"] * 0.25), 1.0), 2)
 
         # Bot suspicion heuristic
         clean_handle = author_handle.replace("u/", "").replace("@", "")
         is_bot = False
 
-        # Signal 1: Auto-generated username pattern
         if BOT_HANDLE_REGEX.match(clean_handle):
             is_bot = True
-        # Signal 2: Extremely short repetitive spam
-        elif len(text.strip()) < 15 and toxic_count > 0:
+        elif len(text.strip()) < 15 and (toxic_count > 0 or emotion_scores["against"] > 0.6):
             is_bot = True
 
         return {
             "sentiment_score": sentiment_score,
             "toxicity_score": toxicity_score,
             "is_bot_suspected": is_bot,
+            "emotion_scores": emotion_scores,
+            "primary_emotion": primary_emotion,
         }
 
     def analyze_comment_corpus(self, comments: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Analyze an entire corpus of comments and identify coordination patterns:
+        Analyze an entire corpus of comments and identify coordination patterns and emotion breakdown:
         - Overall sentiment breakdown (% positive, neutral, negative)
+        - Multi-dimensional emotion breakdown (% supportive, against, sarcasm, anxiety, excitement)
         - Toxicity rate
         - Suspected bot percentage
         - Repeated message signatures (coordinated copypasta)
@@ -84,6 +95,7 @@ class CommentIntelligenceAnalyzer:
         if not comments:
             return {
                 "sentiment_distribution": {"positive": 0, "neutral": 100, "negative": 0},
+                "emotion_distribution": {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 100},
                 "average_sentiment": 0.0,
                 "toxicity_rate": 0.0,
                 "suspected_bot_ratio": 0.0,
@@ -96,6 +108,7 @@ class CommentIntelligenceAnalyzer:
         total_toxic = 0.0
         bot_count = 0
         text_hashes: Dict[str, List[str]] = {}
+        emotion_counts: Dict[str, int] = {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 0}
 
         for c in comments:
             text = c.get("comment_text", "")
@@ -105,6 +118,11 @@ class CommentIntelligenceAnalyzer:
             c["sentiment_score"] = analysis["sentiment_score"]
             c["toxicity_score"] = analysis["toxicity_score"]
             c["is_bot_suspected"] = analysis["is_bot_suspected"]
+            c["emotion_scores"] = analysis["emotion_scores"]
+            c["primary_emotion"] = analysis["primary_emotion"]
+
+            p_emo = analysis["primary_emotion"]
+            emotion_counts[p_emo] = emotion_counts.get(p_emo, 0) + 1
 
             s = analysis["sentiment_score"]
             if s > 0.15:
@@ -143,6 +161,9 @@ class CommentIntelligenceAnalyzer:
                 "positive": round((pos_n / n) * 100, 1),
                 "neutral": round((neu_n / n) * 100, 1),
                 "negative": round((neg_n / n) * 100, 1),
+            },
+            "emotion_distribution": {
+                k: round((v / n) * 100, 1) for k, v in emotion_counts.items()
             },
             "average_sentiment": round((pos_n - neg_n) / n, 2),
             "toxicity_rate": avg_tox,

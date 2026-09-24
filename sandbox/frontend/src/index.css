@@ -3572,18 +3572,26 @@ a:hover { color: #b0d1c6; }
   cursor: pointer;
 }
 
-/* Inspector Modal / Drawer */
+/* Inspector Modal / Drawer / Backdrops */
+.modal-backdrop,
 .vault-modal-overlay {
   position: fixed;
-  inset: 0;
-  background: rgba(5, 8, 15, 0.75);
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100vw;
+  height: 100vh;
+  background: rgba(5, 8, 15, 0.82);
   backdrop-filter: blur(8px);
-  z-index: 9999;
+  -webkit-backdrop-filter: blur(8px);
+  z-index: 99999;
   display: flex;
   align-items: center;
   justify-content: center;
   padding: 24px;
   animation: fadeIn 0.2s ease;
+  overflow-y: auto;
 }
 
 .vault-modal-card {
@@ -3831,11 +3839,17 @@ a:hover { color: #b0d1c6; }
 .osam-modal-dialog {
   max-width: 620px;
   width: 94%;
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
   background: linear-gradient(180deg, rgba(16, 22, 38, 0.98) 0%, rgba(9, 13, 23, 0.98) 100%);
-  border: 1px solid rgba(245, 158, 11, 0.35);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.7), 0 0 35px rgba(245, 158, 11, 0.15);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.85), 0 0 35px rgba(245, 158, 11, 0.25);
   border-radius: 14px;
   overflow: hidden;
+  position: relative;
+  z-index: 100000;
+  margin: auto;
   animation: scaleUp 0.22s cubic-bezier(0.16, 1, 0.3, 1);
 }
 

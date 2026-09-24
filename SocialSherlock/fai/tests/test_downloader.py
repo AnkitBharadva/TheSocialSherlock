@@ -3,7 +3,9 @@
 from src.downloader import VideoDownloader
 
 
-def test_quality_format_spec_building():
+def test_quality_format_spec_building(monkeypatch):
+    monkeypatch.setattr("src.downloader.get_ffmpeg_path", lambda: "ffmpeg")
+
     # 720p
     dl_720 = VideoDownloader(quality_ceiling="720p")
     spec_720 = dl_720._build_format_spec()
@@ -23,3 +25,4 @@ def test_quality_format_spec_building():
     dl_best = VideoDownloader(quality_ceiling="best")
     spec_best = dl_best._build_format_spec()
     assert "bestvideo+bestaudio" in spec_best or "best" in spec_best
+

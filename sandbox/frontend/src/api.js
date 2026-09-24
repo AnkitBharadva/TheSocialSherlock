@@ -118,6 +118,25 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),
     }).then(handleResponse),
+
+  // Analytics Framework Endpoints (Components B, C, D, E & A)
+  getEmotionTimeline: (id) =>
+    fetch(`${API_BASE}/analytics/emotions-timeline/${id}`).then(handleResponse),
+
+  getDemographics: (id) =>
+    fetch(`${API_BASE}/analytics/demographics/${id}`).then(handleResponse),
+
+  getNetworkTopology: (id) =>
+    fetch(`${API_BASE}/analytics/network-topology/${id}`).then(handleResponse),
+
+  getSentimentCascade: (topic) =>
+    fetch(`${API_BASE}/analytics/sentiment-cascade/${encodeURIComponent(topic)}`).then(handleResponse),
+
+  getDaemonStatus: () =>
+    fetch(`${API_BASE}/analytics/daemon/status`).then(handleResponse),
+
+  getDaemonTargets: () =>
+    fetch(`${API_BASE}/analytics/daemon/targets`).then(handleResponse),
 };
 
 export function saveAuth(data) {

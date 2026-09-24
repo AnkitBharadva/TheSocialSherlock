@@ -101,6 +101,23 @@ class CommunityNote(BaseModel):
     def to_dict(self) -> dict[str, Any]:
         return self.model_dump(by_alias=True)
 
+class LocationData(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
+    name: Optional[str] = None           # e.g. "Times Square, New York"
+    place_id: Optional[str] = None       # Platform-specific Place ID / PK
+    latitude: Optional[float] = None     # GPS Latitude
+    longitude: Optional[float] = None    # GPS Longitude
+    city: Optional[str] = None           # City Name
+    state: Optional[str] = None          # State / Region
+    country: Optional[str] = None        # Country Name
+    country_code: Optional[str] = None   # e.g. "US", "FR"
+    street_address: Optional[str] = None # Physical address
+    bounding_box: Optional[Any] = None   # Coordinates polygon (e.g. from X)
+
+    def to_dict(self) -> dict[str, Any]:
+        return self.model_dump(by_alias=True)
+
 class Post(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
@@ -130,7 +147,8 @@ class Post(BaseModel):
     reposters: List[Liker] = Field(default_factory=list)
     quote_tweets: List[Any] = Field(default_factory=list)
     
-    # Advanced OSINT & Telemetry Extensions
+    # Advanced OSINT, Geo & Telemetry Extensions
+    location: Optional[LocationData] = None
     poll: Optional[PollData] = None
     documents: List[DocumentItem] = Field(default_factory=list)
     community_notes: List[CommunityNote] = Field(default_factory=list)

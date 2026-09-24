@@ -1143,7 +1143,7 @@ export default function PostgresVaultExplorer() {
 
       {/* ─── OSAM SCRAPEFLEET DEEP SCRAPE MODAL ───────────────────────── */}
       {showOsamModal && (
-        <div className="modal-backdrop" onClick={() => !osamLoading && setShowOsamModal(false)}>
+        <div className="vault-modal-overlay modal-backdrop" onClick={() => !osamLoading && setShowOsamModal(false)}>
           <div className="osam-modal-dialog" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
               <div>

@@ -18,6 +18,13 @@ from typing import List
 
 ROOT_DIR = Path(__file__).resolve().parent
 PYTHON_EXE = sys.executable
+CONDA_TRI_PYTHON = Path(r"D:\anaconda3\envs\tri\python.exe")
+if CONDA_TRI_PYTHON.exists():
+    PYTHON_EXE = str(CONDA_TRI_PYTHON)
+
+OSAM_DIR = ROOT_DIR.parent / "scrapper" / "Osam"
+if not OSAM_DIR.exists():
+    OSAM_DIR = ROOT_DIR / "Osam"
 
 SERVICES = [
     {
@@ -29,8 +36,8 @@ SERVICES = [
     },
     {
         "name": "Osam ScrapeFleet Commander",
-        "cmd": [PYTHON_EXE, "-m", "gui", "8080"],
-        "cwd": ROOT_DIR / "Osam",
+        "cmd": [PYTHON_EXE, "gui/server.py", "--port", "8080", "--no-browser"],
+        "cwd": OSAM_DIR,
         "url": "http://127.0.0.1:8080",
         "env": dict(os.environ, PORT="8080")
     },

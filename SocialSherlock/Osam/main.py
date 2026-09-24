@@ -22,7 +22,10 @@ from config import (
     DOWNLOAD_MEDIA,
     OUTPUT_FORMAT,
     MAX_CONCURRENT_WORKERS,
-    COOKIE_COOLDOWN_SEC
+    COOKIE_COOLDOWN_SEC,
+    PLATFORM_TIERS,
+    get_platform_tier,
+    is_hard_platform
 )
 from utils.cookie_pool import global_cookie_pool, CookieLease
 from scrapers.instagram import InstagramScraper
@@ -33,6 +36,7 @@ from scrapers.reddit import RedditScraper
 from scrapers.base import ProfileNotFoundError, PrivateProfileError, DetectionError
 from utils.logger import setup_logger
 from utils.media import get_file_extension
+from utils.telemetry import ScrapeAttempt, get_telemetry_db
 from utils.storage import (
     save_profile_json,
     save_posts_json,
@@ -44,6 +48,32 @@ from utils.storage import (
     save_network_json,
     is_post_scraped
 )
+from utils.network_interceptor import setup_route_interception
+from utils.checkpoint import get_checkpoint_ledger
+import signal
+
+global_stop_event = threading.Event()
+
+def _signal_handler(signum, frame):
+    global_stop_event.set()
+
+try:
+    signal.signal(signal.SIGINT, _signal_handler)
+    signal.signal(signal.SIGTERM, _signal_handler)
+    if hasattr(signal, "SIGBREAK"):
+        signal.signal(signal.SIGBREAK, _signal_handler)
+except Exception:
+    pass
+
+def is_stop_requested(job_id: Optional[str] = None) -> bool:
+    """Check if cancellation has been requested via OS signal or GUI control flag file."""
+    if global_stop_event.is_set():
+        return True
+    if job_id:
+        stop_flag = os.path.join(OUTPUT_DIR, ".control", f"{job_id}.stop")
+        if os.path.exists(stop_flag):
+            return True
+    return False
 
 async def download_all_media_async(platform: str, username: str, profile: object, posts: list, proxy: str, output_path: str) -> int:
     """Download all profile and post media asynchronously, including comment images and GIFs."""
@@ -325,7 +355,7 @@ def download_post_media_isolated_sync(post, post_dir: str, proxy: str = None) ->
 
     return downloaded
 
-def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, username: str, scraper_cls, max_posts: int, max_comments: int, download_media: bool, output_dir: str, hashtag: bool, proxy_url: str, logger, thread_stats, stats_lock, platform: str):
+def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, username: str, scraper_cls, max_posts: int, max_comments: int, download_media: bool, output_dir: str, hashtag: bool, proxy_url: str, logger, thread_stats, stats_lock, platform: str, job_id: str = None):
     """Worker thread target that processes posts from task_queue."""
     import random
     import time
@@ -350,6 +380,7 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
         with DynamicSession(**kwargs) as session:
             logger.info(f"Worker-{worker_id} browser session opened successfully.")
             page = session.context.pages[0] if session.context.pages else session.context.new_page()
+            setup_route_interception(page)
             # Navigate once to home page to settle cookies/session
             if platform in ("x", "twitter"):
                 base_url = "https://x.com/"
@@ -369,8 +400,11 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
                 logger.debug(f"Worker-{worker_id} warmup navigation skipped: {warmup_err}")
             
             while True:
+                if is_stop_requested(job_id):
+                    logger.info(f"Worker-{worker_id} detected stop signal. Gracefully exiting post queue...")
+                    break
                 try:
-                    task_item = task_queue.get(block=True, timeout=5.0)
+                    task_item = task_queue.get(block=True, timeout=2.0)
                     if task_item is None:
                         task_queue.task_done()
                         break
@@ -383,11 +417,30 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
                     
                 logger.info(f"Worker-{worker_id} pulling post {shortcode} from task queue.")
                 
+                cookie_stem = os.path.splitext(os.path.basename(cookie_file))[0] if cookie_file else None
+                telemetry_attempt = ScrapeAttempt(
+                    platform=platform,
+                    target=username,
+                    content_type="post",
+                    tier_attempted="browser",
+                    cookie_name=cookie_stem,
+                    worker_id=worker_id,
+                    retry_count=retry_count,
+                )
+                telemetry_attempt.start_timer()
+                
                 try:
                     # Run post details and comment extraction
                     post_obj = scraper.scrape_post(username, shortcode, page)
+                    telemetry_attempt.stop_timer()
                     
                     if post_obj:
+                        post_dict = post_obj.model_dump() if hasattr(post_obj, "model_dump") else vars(post_obj)
+                        telemetry_attempt.compute_completeness(post_dict)
+                        telemetry_attempt.http_status = 200
+                        telemetry_attempt.verdict = "ok" if telemetry_attempt.completeness >= 0.7 else "partial"
+                        get_telemetry_db(output_dir).log(telemetry_attempt)
+                        
                         # Save isolated Level 3 output structure
                         post_dir = save_post_isolated(platform, save_name, post_obj, output_dir)
                         
@@ -398,20 +451,46 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
                             # Re-save post details and comments to persist updated local_path
                             save_post_isolated(platform, save_name, post_obj, output_dir)
                             
+                        # Record in Checkpoint Ledger
+                        try:
+                            get_checkpoint_ledger(output_dir).record_post_completion(
+                                platform=platform,
+                                target=username,
+                                post_id=str(shortcode),
+                                completeness=telemetry_attempt.completeness,
+                                media_count=media_count,
+                                comments_count=len(post_obj.comments) if hasattr(post_obj, "comments") else 0
+                            )
+                        except Exception as cp_err:
+                            logger.debug(f"Checkpoint ledger record error: {cp_err}")
+
                         # Update counts (thread-safe)
                         with stats_lock:
                             thread_stats["posts_scraped"] += 1
                             thread_stats["comments_scraped"] += len(post_obj.comments)
                             thread_stats["media_downloaded"] += media_count
                     else:
+                        telemetry_attempt.verdict = "empty"
+                        telemetry_attempt.error_message = "scrape_post returned None"
+                        get_telemetry_db(output_dir).log(telemetry_attempt)
                         logger.warning(f"Worker-{worker_id} skipped post {shortcode} because scrape_post returned None.")
                         
                     task_queue.task_done()
+                    if is_stop_requested(job_id):
+                        logger.info(f"Worker-{worker_id} detected stop signal. Stopping after post {shortcode}.")
+                        break
                     
                     # Human-like delay
                     time.sleep(random.uniform(2.0, 5.0))
                     
                 except DetectionError as de:
+                    telemetry_attempt.stop_timer()
+                    telemetry_attempt.http_status = 403
+                    telemetry_attempt.verdict = "challenge_wall" if any(m in str(de).lower() for m in ["challenge", "checkpoint", "captcha"]) else "blocked"
+                    telemetry_attempt.error_class = "DetectionError"
+                    telemetry_attempt.error_message = str(de)
+                    get_telemetry_db(output_dir).log(telemetry_attempt)
+
                     logger.warning(f"Worker-{worker_id} hit rate limit / security challenge for post {shortcode}: {de}")
                     if retry_count < 3:
                         cooldown_secs = random.uniform(30.0, 45.0)
@@ -424,6 +503,12 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
                             thread_stats["detection_error"] = str(de)
                     task_queue.task_done()
                 except Exception as ex:
+                    telemetry_attempt.stop_timer()
+                    telemetry_attempt.verdict = "error"
+                    telemetry_attempt.error_class = ex.__class__.__name__
+                    telemetry_attempt.error_message = str(ex)
+                    get_telemetry_db(output_dir).log(telemetry_attempt)
+
                     logger.exception(f"Unexpected error in Worker-{worker_id} processing post {shortcode}: {ex}")
                     if retry_count < 3:
                         logger.warning(f"Re-queuing post {shortcode} (Retry {retry_count + 1}/3)")
@@ -482,7 +567,8 @@ def process_single_target(
     followers: int = 0,
     following: int = 0,
     concurrency: int = MAX_CONCURRENT_WORKERS,
-    active_window_days: int = 0
+    active_window_days: int = 0,
+    job_id: str = None
 ):
     """Processes a single target profile/channel/subreddit with an exclusive CookieLease if needed."""
     plat_lower = platform.lower()
@@ -495,10 +581,14 @@ def process_single_target(
     lease = None
     worker_leases = []
     
-    # 1. Acquire exclusive cookie lease for authenticated platforms
-    if plat_lower in ("instagram", "facebook", "x", "twitter") and not cookies_override:
-        logger.info(f"[{worker_tag}] Requesting exclusive cookie lease for {plat_lower} target '{clean_name}'...")
-        lease = global_cookie_pool.acquire(plat_lower, timeout=180.0)
+    if is_stop_requested(job_id):
+        logger.info(f"[{worker_tag}] Stop requested before target processing. Exiting {clean_name}.")
+        return
+
+    # 1. Acquire exclusive cookie lease for authenticated platforms (hard tier)
+    if is_hard_platform(plat_lower) and not cookies_override:
+        logger.info(f"[{worker_tag}] Requesting exclusive cookie lease for {plat_lower} target '{clean_name}' (Tier: {get_platform_tier(plat_lower)})...")
+        lease = global_cookie_pool.acquire(plat_lower, timeout=180.0, job_id=job_id, worker_id=1)
         if not lease:
             err_msg = f"Timed out waiting for an available/cooled-down cookie lease for {plat_lower}"
             logger.error(f"[{worker_tag}] {err_msg}")
@@ -524,6 +614,22 @@ def process_single_target(
         logger.info(f"[{worker_tag}] Discovering posts (Producer)...")
         profile_obj, shortcodes = producer_scraper.discover_posts(clean_name, hashtag=hashtag)
         logger.info(f"[{worker_tag}] Discovery complete. Found {len(shortcodes)} posts for {clean_name}.")
+        
+        # Record profile discovery telemetry
+        if profile_obj:
+            cookie_stem = os.path.splitext(os.path.basename(active_cookie))[0] if active_cookie else None
+            prof_attempt = ScrapeAttempt(
+                platform=plat_lower,
+                target=clean_name,
+                content_type="profile",
+                tier_attempted="producer",
+                cookie_name=cookie_stem,
+                http_status=200,
+            )
+            prof_dict = profile_obj.model_dump() if hasattr(profile_obj, "model_dump") else vars(profile_obj)
+            prof_attempt.compute_completeness(prof_dict)
+            prof_attempt.verdict = "ok" if prof_attempt.completeness >= 0.7 else "partial"
+            get_telemetry_db(output_dir).log(prof_attempt)
         
         # Save Level 1 profile.json metadata
         try:
@@ -643,7 +749,14 @@ def process_single_target(
                 if found_id:
                     post_id = found_id
                     
-            if not force and is_post_scraped(platform, save_name, post_id, output_dir):
+            is_scraped = is_post_scraped(platform, save_name, post_id, output_dir)
+            if not is_scraped:
+                try:
+                    is_scraped = get_checkpoint_ledger(output_dir).is_post_in_ledger(plat_lower, clean_name, post_id)
+                except Exception:
+                    pass
+
+            if not force and is_scraped:
                 logger.info(f"[{worker_tag}] Skipping post {post_id} — already scraped.")
                 skipped_count += 1
             else:
@@ -652,7 +765,8 @@ def process_single_target(
         logger.info(f"[{worker_tag}] Incremental filtering complete: {len(new_shortcodes)} new posts to scrape ({skipped_count} skipped).")
         
         if not new_shortcodes:
-            logger.info(f"[{worker_tag}] All discovered posts for {clean_name} are already up to date!")
+            logger.info(f"[{worker_tag}] All {len(shortcodes)} discovered posts for {clean_name} are already up to date on disk.")
+            logger.info(f"[{worker_tag}] Tip: Use -f / --force to re-scrape existing posts, or increase -p / --all-posts to discover deeper historical posts.")
             if active_window_days > 0:
                 from utils.comment_sync import sync_active_comments_for_target
                 from scrapling.engines._browsers._controllers import DynamicSession
@@ -702,15 +816,17 @@ def process_single_target(
         worker_leases = [lease] if lease else []
         worker_cookies = [active_cookie]
 
-        # Acquire additional cookie leases for extra workers if pool is used
-        if not cookies_override and plat_lower in ("instagram", "facebook", "x", "twitter"):
-            for _ in range(num_post_workers - 1):
-                extra_lease = global_cookie_pool.acquire(plat_lower, timeout=2.0)
+        # Acquire additional cookie leases for extra workers if pool is used (hard tier)
+        if not cookies_override and is_hard_platform(plat_lower):
+            for wid in range(2, num_post_workers + 1):
+                extra_lease = global_cookie_pool.acquire(plat_lower, timeout=2.0, job_id=job_id, worker_id=wid)
                 if extra_lease:
                     worker_leases.append(extra_lease)
                     worker_cookies.append(extra_lease.cookie_path)
                 else:
-                    worker_cookies.append(active_cookie)
+                    logger.warning(f"[{worker_tag}] No additional cookie available for Worker-{wid}. Clamping concurrency to {len(worker_cookies)} worker(s) to avoid profile collisions.")
+                    break
+            num_post_workers = len(worker_cookies)
         else:
             while len(worker_cookies) < num_post_workers:
                 worker_cookies.append(active_cookie)
@@ -734,7 +850,8 @@ def process_single_target(
                     logger,
                     thread_stats,
                     inner_stats_lock,
-                    plat_lower
+                    plat_lower,
+                    job_id
                 ),
                 daemon=True
             )
@@ -797,6 +914,19 @@ def process_single_target(
                             global_stats["comments_scraped"] += new_comments
                 except Exception as ce:
                     logger.warning(f"[{worker_tag}] Notice syncing comments on {clean_name}: {ce}")
+
+        # Update checkpoint ledger with target watermark
+        try:
+            watermark_id = new_shortcodes[0] if new_shortcodes else (shortcodes[0] if shortcodes else None)
+            get_checkpoint_ledger(output_dir).update_checkpoint(
+                platform=plat_lower,
+                target=clean_name,
+                target_type="hashtag" if hashtag else "profile",
+                last_scraped_id=str(watermark_id) if watermark_id else None,
+                increment_count=len(new_shortcodes)
+            )
+        except Exception as cp_err:
+            logger.debug(f"Failed to update target checkpoint: {cp_err}")
             
     except DetectionError as de:
         err_msg = f"Blocked/Detected while scraping '{clean_name}': {de}"
@@ -849,6 +979,7 @@ def process_single_target(
 @click.option("--highlights", "-hl", is_flag=True, default=False, help="Scrape curated story highlight albums (Instagram)")
 @click.option("--followers", "-flw", type=int, default=0, help="Maximum number of followers to scrape (0 to disable)")
 @click.option("--following", "-flg", type=int, default=0, help="Maximum number of following accounts to scrape (0 to disable)")
+@click.option("--job-id", "-jid", type=str, default=None, help="Job tracking ID for GUI and IPC coordination")
 def main(
     platform: str,
     usernames: List[str],
@@ -867,7 +998,8 @@ def main(
     stories: bool,
     highlights: bool,
     followers: int,
-    following: int
+    following: int,
+    job_id: str = None
 ):
     """Production-ready Multi-Agent Web Scraper for Facebook, Instagram, X (Twitter), Telegram, and Reddit."""
     
@@ -920,6 +1052,9 @@ def main(
     def target_worker_loop(worker_id: int):
         worker_tag = f"Agent-{worker_id}"
         while True:
+            if is_stop_requested(job_id):
+                logger.info(f"[{worker_tag}] Cancellation requested. Stopping target processing.")
+                break
             try:
                 raw_u = target_queue.get_nowait()
             except queue.Empty:
@@ -959,7 +1094,8 @@ def main(
                     highlights=highlights,
                     followers=followers,
                     following=following,
-                    concurrency=concurrency
+                    concurrency=concurrency,
+                    job_id=job_id
                 )
             finally:
                 target_queue.task_done()
@@ -970,9 +1106,20 @@ def main(
         agent_threads.append(t)
         t.start()
         
-    target_queue.join()
+    while any(t.is_alive() for t in agent_threads):
+        if is_stop_requested(job_id):
+            logger.info("Main orchestrator detected stop request. Draining agent threads...")
+            while not target_queue.empty():
+                try:
+                    target_queue.get_nowait()
+                    target_queue.task_done()
+                except Exception:
+                    break
+            break
+        time.sleep(0.5)
+
     for t in agent_threads:
-        t.join(timeout=10.0)
+        t.join(timeout=5.0)
             
     # Print Run Summary
     print("\n" + "=" * 50)
@@ -1253,9 +1400,71 @@ def auto_sync_cli(
         logger.info("Autonomous Auto-Sync daemon stopped by user.")
 
 
+def telemetry_cli():
+    """CLI subcommand to view scraping telemetry and reliability health."""
+    import argparse
+    from utils.telemetry import get_telemetry_db
+    from config import OUTPUT_DIR
+
+    parser = argparse.ArgumentParser(description="View scraping telemetry and reliability health.")
+    parser.add_argument("--platform", "-p", type=str, default=None, help="Filter by platform (e.g. instagram, x, facebook)")
+    parser.add_argument("--hours", "-H", type=int, default=168, help="Lookback window in hours (default: 168 = 7 days)")
+    parser.add_argument("--recent", "-r", type=int, default=15, help="Number of recent attempts to display (default: 15)")
+    parser.add_argument("--missing", "-m", action="store_true", help="Show missing field frequencies")
+    args = parser.parse_args()
+
+    db = get_telemetry_db(OUTPUT_DIR)
+    stats = db.query_stats(platform=args.platform, hours=args.hours)
+    recent = db.get_recent_attempts(limit=args.recent, platform=args.platform)
+
+    print("\n" + "=" * 70)
+    print("           OSAM SCRAPING RELIABILITY TELEMETRY")
+    print("=" * 70)
+    plat_str = f"Platform: {args.platform.upper()}" if args.platform else "All Platforms"
+    print(f"Scope: {plat_str} | Window: Last {args.hours} hours")
+    print("-" * 70)
+    print(f"Total Scrape Attempts:    {stats.get('total', 0)}")
+    print(f"Success Rate:             {stats.get('success_rate', 100.0):.2f}%")
+    print(f"Successful (OK):          {stats.get('ok_count', 0)}")
+    print(f"Partial Responses:        {stats.get('partial_count', 0)}")
+    print(f"Blocked (HTTP 4xx):       {stats.get('blocked_count', 0)}")
+    print(f"Challenge / Captcha:      {stats.get('challenge_count', 0)}")
+    print(f"Schema Drift Detected:    {stats.get('drift_count', 0)}")
+    print(f"Avg Completeness Score:   {stats.get('avg_completeness', 0.0) * 100:.1f}%")
+    print(f"Avg Request Latency:      {stats.get('avg_latency_ms', 0.0):.0f} ms")
+    print(f"Avg Response Size:        {stats.get('avg_response_bytes', 0.0) / 1024:.1f} KB")
+    print("=" * 70)
+
+    if args.missing and args.platform:
+        rates = db.get_field_missing_rates(args.platform, hours=args.hours)
+        if rates:
+            print(f"\nMissing Field Frequencies ({args.platform.upper()}):")
+            for f, pct in rates.items():
+                print(f"  - {f:<20} {pct:.1f}% missing")
+            print("-" * 70)
+
+    if recent:
+        print(f"\nRecent {len(recent)} Scrape Attempts:")
+        print(f"{'ID':<5} {'Time':<19} {'Platform':<10} {'Type':<8} {'Status':<6} {'Latency':<8} {'Complete':<9} {'Verdict':<10}")
+        print("-" * 80)
+        for r in recent:
+            ts_short = (r.get("ts") or "")[:19].replace("T", " ")
+            plat = (r.get("platform") or "")[:9]
+            ctype = (r.get("content_type") or "")[:7]
+            status = str(r.get("http_status") or "-")[:5]
+            lat = f"{r.get('latency_ms', 0):.0f}ms"
+            comp = f"{r.get('completeness', 0) * 100:.0f}%"
+            verd = (r.get("verdict") or "unknown")[:10]
+            print(f"{r.get('id', 0):<5} {ts_short:<19} {plat:<10} {ctype:<8} {status:<6} {lat:<8} {comp:<9} {verd:<10}")
+        print("=" * 80 + "\n")
+
+
 if __name__ == "__main__":
     if len(sys.argv) > 1 and sys.argv[1] in ("auto-sync", "sync", "daemon", "--auto-sync"):
         sys.argv.pop(1)
         auto_sync_cli()
+    elif len(sys.argv) > 1 and sys.argv[1] in ("telemetry", "stats", "--telemetry"):
+        sys.argv.pop(1)
+        telemetry_cli()
     else:
         main()

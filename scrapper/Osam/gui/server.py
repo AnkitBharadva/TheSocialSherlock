@@ -4,6 +4,7 @@ Wraps the CLI scraper as a subprocess for zero-coupling with real-time WebSocket
 """
 import asyncio
 import json
+import logging
 import os
 import re
 import subprocess
@@ -11,14 +12,14 @@ import sys
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from typing import Dict, List, Optional, Any
 from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect, UploadFile, File, Form
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response, HTMLResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 import uvicorn
@@ -27,6 +28,8 @@ import uvicorn
 # Path Resolution
 # ──────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent.parent  # social_scraper/
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
 DATA_DIR = BASE_DIR / "data"
 COOKIES_DIR = BASE_DIR / "cookies"
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -40,7 +43,7 @@ app = FastAPI(title="Social Scraper Dashboard")
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:8000", "http://127.0.0.1:8000"],
+    allow_origins=["http://localhost:8000", "http://127.0.0.1:8000", "http://localhost:8080", "http://127.0.0.1:8080", "*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -73,10 +76,29 @@ class ScrapeRequest(BaseModel):
     cookies: Optional[str] = None
     proxy: Optional[str] = None
     pacing: Optional[str] = "balanced"
+    scrape_stories: bool = False
+    scrape_highlights: bool = False
+    max_followers: int = Field(default=0, ge=0, le=100000)
+    max_following: int = Field(default=0, ge=0, le=100000)
 
 
 class AddProxiesRequest(BaseModel):
     raw_proxies: str
+
+
+class AutoSyncConfigRequest(BaseModel):
+    interval: Optional[str] = "4h"
+    active_window_days: Optional[int] = 7
+    pacing: Optional[str] = "balanced"
+    concurrency: Optional[int] = 2
+
+
+class TargetIntervalRequest(BaseModel):
+    interval: str
+
+
+class TargetToggleRequest(BaseModel):
+    enabled: Optional[bool] = None
 
 
 def _redact_command(cmd: list) -> str:
@@ -98,6 +120,23 @@ def _redact_command(cmd: list) -> str:
         else:
             redacted.append(arg)
     return " ".join(redacted)
+
+
+def _validate_ws_origin(websocket: WebSocket) -> bool:
+    """Validate WebSocket handshake Origin header to prevent Cross-Site WebSocket Hijacking (CSWSH)."""
+    origin = websocket.headers.get("origin")
+    if not origin:
+        return True  # Native/CLI WebSocket clients or same-origin without header
+    try:
+        parsed = urlparse(origin)
+        origin_host = (parsed.hostname or "").lower()
+        host_header = websocket.headers.get("host", "")
+        server_host = host_header.split(":")[0].lower() if host_header else ""
+        if origin_host in ("localhost", "127.0.0.1", "::1", server_host):
+            return True
+        return False
+    except Exception:
+        return False
 
 
 # ──────────────────────────────────────────────────────
@@ -185,28 +224,71 @@ class ScrapeJob:
         self._reader_thread = threading.Thread(target=self._read_output, daemon=True)
         self._reader_thread.start()
 
-    def stop(self):
-        """Terminate the running subprocess tree cleanly across Windows and POSIX."""
-        if self.process:
-            try:
-                if os.name == "nt":
-                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)], capture_output=True)
-                else:
-                    import signal
-                    os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
-            except Exception:
+    def stop(self, graceful_timeout: float = 6.0):
+        """Gracefully request subprocess termination via IPC stop flag, escalating to force kill only if needed."""
+        if not self.process or self.status != "running":
+            return
+
+        self.status = "cancelling"
+        control_dir = DATA_DIR / ".control"
+        control_dir.mkdir(parents=True, exist_ok=True)
+        stop_flag = control_dir / f"{self.job_id}.stop"
+        try:
+            stop_flag.touch(exist_ok=True)
+        except Exception:
+            pass
+
+        self._schedule_broadcast({
+            "type": "stopping",
+            "status": "cancelling",
+            "message": f"Stop requested for mission #{self.job_id}. Draining workers...",
+            "stats": self.stats
+        })
+
+        def _escalate_monitor():
+            start_time = time.time()
+            while time.time() - start_time < graceful_timeout:
+                if self.process.poll() is not None:
+                    break
+                time.sleep(0.3)
+
+            # If process has not exited gracefully within timeout, escalate to kill
+            if self.process.poll() is None:
                 try:
-                    self.process.kill()
+                    if os.name == "nt":
+                        subprocess.run(["taskkill", "/F", "/T", "/PID", str(self.process.pid)], capture_output=True)
+                    else:
+                        import signal
+                        os.killpg(os.getpgid(self.process.pid), signal.SIGKILL)
                 except Exception:
-                    pass
+                    try:
+                        self.process.kill()
+                    except Exception:
+                        pass
+
+            try:
+                if stop_flag.exists():
+                    stop_flag.unlink()
+            except Exception:
+                pass
+
+            # Release any cookie leases registered to this job ID in SQLite
+            try:
+                from utils.cookie_pool import global_cookie_pool
+                global_cookie_pool.release_by_job(self.job_id)
+            except Exception:
+                pass
+
             self.status = "cancelled"
             self.ended_at = datetime.now().isoformat()
             self._schedule_broadcast({
                 "type": "complete",
                 "status": "cancelled",
-                "message": "Scraping cancelled by user.",
+                "message": f"Mission #{self.job_id} stopped.",
                 "stats": self.stats
             })
+
+        threading.Thread(target=_escalate_monitor, daemon=True).start()
 
     def _read_output(self):
         """Reader thread: captures subprocess stdout line-by-line."""
@@ -423,6 +505,8 @@ async def start_scrape(req: ScrapeRequest):
             c_direct = (COOKIES_DIR / c_name).resolve()
             if c_direct.exists() and c_direct.is_relative_to(COOKIES_DIR.resolve()):
                 cmd.extend(["-c", str(c_direct)])
+            else:
+                raise HTTPException(status_code=400, detail=f"Specified cookie file '{c_name}' not found in cookies directory for {plat_lower}.")
 
     # Proxy resolution with pool ID lookup & protocol validation
     if req.proxy:
@@ -445,12 +529,25 @@ async def start_scrape(req: ScrapeRequest):
     if req.pacing and req.pacing.lower() in ("stealth", "balanced", "turbo"):
         cmd.extend(["--pacing", req.pacing.lower()])
 
+    if req.scrape_stories:
+        cmd.append("-st")
+
+    if req.scrape_highlights:
+        cmd.append("-hl")
+
+    if req.max_followers > 0:
+        cmd.extend(["-flw", str(req.max_followers)])
+
+    if req.max_following > 0:
+        cmd.extend(["-flg", str(req.max_following)])
+
+    job_id = str(uuid.uuid4())[:8]
     cmd.extend(["-w", str(min(10, max(1, req.concurrency)))])
+    cmd.extend(["--job-id", job_id])
     cmd.append("--")
     cmd.extend(target_list)
 
     # Create and start independent concurrent job
-    job_id = str(uuid.uuid4())[:8]
     max_target = 999999 if req.all_posts else (req.max_posts * len(target_list))
     
     job = ScrapeJob(
@@ -623,6 +720,10 @@ async def get_cookie_leases():
 @app.websocket("/ws/{job_id}")
 async def websocket_endpoint(websocket: WebSocket, job_id: str):
     """Real-time log streaming via WebSocket for specific job."""
+    if not _validate_ws_origin(websocket):
+        await websocket.close(code=1008)
+        return
+
     await websocket.accept()
 
     job = active_jobs.get(job_id)
@@ -651,10 +752,192 @@ async def websocket_endpoint(websocket: WebSocket, job_id: str):
         # Keep connection alive
         while True:
             await websocket.receive_text()
-    except WebSocketDisconnect:
+    except (WebSocketDisconnect, Exception):
         pass
     finally:
         job.ws_clients.discard(websocket)
+
+# ── Vault FTS5 Search & OSINT Entity API ───────────────
+
+@app.get("/api/vault/search")
+async def vault_search(
+    q: str = "",
+    platform: Optional[str] = None,
+    target: Optional[str] = None,
+    entity_type: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0
+):
+    """Executes SQLite FTS5 multi-field search and/or entity filtering across all targets."""
+    try:
+        from utils.search_index import get_vault_index
+        index = get_vault_index(str(DATA_DIR))
+        return index.search(
+            query=q,
+            platform=platform,
+            target=target,
+            entity_type=entity_type,
+            limit=limit,
+            offset=offset
+        )
+    except Exception as e:
+        logger.error(f"Search API error: {e}")
+        return {"total": 0, "limit": limit, "offset": offset, "results": [], "error": str(e)}
+
+
+@app.get("/api/vault/entities/summary")
+async def vault_entities_summary(
+    platform: Optional[str] = None,
+    target: Optional[str] = None
+):
+    """Returns aggregated breakdown of extracted crypto, phone, email, and invite IOCs."""
+    try:
+        from utils.search_index import get_vault_index
+        index = get_vault_index(str(DATA_DIR))
+        return index.get_entity_summary(target=target, platform=platform)
+    except Exception as e:
+        logger.error(f"Entities summary API error: {e}")
+        return []
+
+
+@app.get("/api/checkpoints")
+async def list_checkpoints():
+    """Lists current scraping checkpoints and watermarks."""
+    try:
+        from utils.checkpoint import get_checkpoint_ledger
+        ledger = get_checkpoint_ledger(str(DATA_DIR))
+        conn = ledger._get_conn()
+        cur = conn.cursor()
+        cur.execute("SELECT * FROM scrape_checkpoints ORDER BY updated_at DESC")
+        return [dict(row) for row in cur.fetchall()]
+    except Exception as e:
+        logger.error(f"Checkpoints API error: {e}")
+        return []
+
+
+# ── OSINT Network Graph Correlation API ───────────────
+
+@app.get("/api/graph/network")
+async def get_network_graph(
+    platform: Optional[str] = None,
+    target: Optional[str] = None,
+    max_nodes: int = 250,
+    include_entities: bool = True
+):
+    """Generates cross-target multi-edge relationship graph formatted for Vis.js canvas."""
+    try:
+        from utils.graph import get_graph_engine
+        engine = get_graph_engine(str(DATA_DIR))
+        return engine.build_graph(
+            platform_filter=platform,
+            target_filter=target,
+            max_nodes=max_nodes,
+            include_entities=include_entities
+        )
+    except Exception as e:
+        logger.error(f"Network graph API error: {e}")
+        return {"nodes": [], "edges": [], "metrics": {}, "bridges": [], "error": str(e)}
+
+
+@app.get("/api/graph/stats")
+async def get_graph_stats():
+    """Returns summarized network correlation metrics across all monitored profiles."""
+    try:
+        from utils.graph import get_graph_engine
+        engine = get_graph_engine(str(DATA_DIR))
+        data = engine.build_graph(max_nodes=100, include_entities=True)
+        return data.get("metrics", {})
+    except Exception as e:
+        logger.error(f"Graph stats API error: {e}")
+        return {}
+
+
+# ── Intelligence & Forensic Export Endpoints ──────────
+
+@app.get("/api/export/pdf")
+async def export_target_pdf(platform: str, target: str, format: str = "pdf"):
+    """
+    Generates and downloads publication-grade Executive Intelligence Dossier for a target.
+    Supports format='pdf' (binary PDF) or format='html' (print-ready preview).
+    """
+    clean_platform = Path(platform.lower().strip()).name
+    clean_target = Path(target.strip()).name
+    target_dir = DATA_DIR / clean_platform / clean_target
+    if not target_dir.exists():
+        raise HTTPException(status_code=404, detail=f"Target '{clean_target}' not found on platform '{clean_platform}'")
+
+    from utils.pdf_report import build_dossier_data, render_html_dossier, generate_target_pdf
+
+    if format.lower() == "html":
+        dossier_data = build_dossier_data(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        html_content = render_html_dossier(dossier_data)
+        return HTMLResponse(content=html_content)
+
+    try:
+        pdf_bytes = await generate_target_pdf(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        return Response(
+            content=pdf_bytes,
+            media_type="application/pdf",
+            headers={
+                "Content-Disposition": f'attachment; filename="{clean_platform}_{clean_target}_dossier.pdf"'
+            }
+        )
+    except Exception as e:
+        logger.error(f"PDF generation error for {clean_platform}/{clean_target}: {e}")
+        # Fallback to HTML preview if Chromium fails
+        dossier_data = build_dossier_data(clean_platform, clean_target, data_dir=str(DATA_DIR))
+        html_content = render_html_dossier(dossier_data)
+        return HTMLResponse(content=html_content)
+
+
+@app.get("/api/export/graph/{export_format}")
+async def export_graph(export_format: str, platform: Optional[str] = None):
+    """
+    Exports cross-target relationship graph in standard forensic formats:
+    - maltego: Maltego Entity-Link CSV
+    - gephi_nodes: Gephi Nodes CSV
+    - gephi_edges: Gephi Edges CSV
+    - gexf: Standard Gephi GEXF 1.2 XML
+    """
+    fmt = export_format.lower().strip()
+    try:
+        if fmt == "maltego":
+            from utils.graph_exporters import export_maltego_csv
+            csv_data = export_maltego_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="maltego_osint_graph.csv"'}
+            )
+        elif fmt == "gephi_nodes":
+            from utils.graph_exporters import export_gephi_nodes_csv
+            csv_data = export_gephi_nodes_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="gephi_nodes.csv"'}
+            )
+        elif fmt == "gephi_edges":
+            from utils.graph_exporters import export_gephi_edges_csv
+            csv_data = export_gephi_edges_csv(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=csv_data,
+                media_type="text/csv",
+                headers={"Content-Disposition": 'attachment; filename="gephi_edges.csv"'}
+            )
+        elif fmt in ("gexf", "gephi"):
+            from utils.graph_exporters import export_gexf_xml
+            xml_data = export_gexf_xml(data_dir=str(DATA_DIR), platform_filter=platform)
+            return Response(
+                content=xml_data,
+                media_type="application/xml",
+                headers={"Content-Disposition": 'attachment; filename="osint_network_graph.gexf"'}
+            )
+        else:
+            raise HTTPException(status_code=400, detail=f"Unsupported format '{fmt}'. Supported: maltego, gephi_nodes, gephi_edges, gexf")
+    except Exception as e:
+        logger.error(f"Graph export error for format '{fmt}': {e}")
+        raise HTTPException(status_code=500, detail=f"Graph export failed: {str(e)}")
 
 
 # ── Data Browser ──────────────────────────────────────
@@ -666,7 +949,7 @@ async def list_platforms():
         return []
     return [
         d.name for d in sorted(DATA_DIR.iterdir())
-        if d.is_dir() and d.name not in ("__pycache__",)
+        if d.is_dir() and not d.name.startswith((".", "_"))
     ]
 
 
@@ -680,7 +963,68 @@ def _count_target_posts(target_dir: Path) -> int:
                 return len(data) if isinstance(data, list) else 0
         except Exception:
             pass
-    return sum(1 for p in target_dir.iterdir() if p.is_dir() and p.name not in ("media", "comment_media"))
+    NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+    return sum(1 for p in target_dir.iterdir() if p.is_dir() and p.name.lower() not in NON_POST_DIRS)
+
+
+def _read_posts_sync(target_dir: Path, limit: int = 1000) -> list:
+    posts = []
+    posts_json = target_dir / "posts.json"
+
+    # 1. Monolithic posts.json (used by older legacy dumps)
+    if posts_json.exists():
+        try:
+            with open(posts_json, "r", encoding="utf-8") as f:
+                posts_data = json.load(f)
+            if isinstance(posts_data, list):
+                for p in posts_data[:limit]:
+                    post_id = str(p.get("post_id", ""))
+                    eng = p.get("engagement", {}) or {}
+                    media_list = p.get("media", []) or []
+                    posts.append({
+                        "post_id": post_id,
+                        "caption": (p.get("caption") or "")[:200],
+                        "posted_at": p.get("posted_at", ""),
+                        "post_type": p.get("post_type", ""),
+                        "post_url": p.get("post_url", ""),
+                        "like_count": eng.get("like_count", 0),
+                        "comment_count": eng.get("comment_count", 0),
+                        "share_count": eng.get("share_count", 0) or 0,
+                        "media_count": len(media_list)
+                    })
+                return posts
+        except Exception:
+            pass
+
+    # 2. Level 3 isolated directories
+    NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+    count = 0
+    for d in sorted(target_dir.iterdir(), reverse=True):
+        if d.is_dir() and d.name.lower() not in NON_POST_DIRS:
+            details_file = d / "post_details.json"
+            if details_file.exists():
+                post_info = {"post_id": d.name}
+                try:
+                    with open(details_file, "r", encoding="utf-8") as f:
+                        details = json.load(f)
+                    post_info["caption"] = (details.get("caption") or "")[:200]
+                    post_info["posted_at"] = details.get("posted_at", "")
+                    post_info["post_type"] = details.get("post_type", "")
+                    post_info["post_url"] = details.get("post_url", "")
+                    eng = details.get("engagement", {}) or {}
+                    post_info["like_count"] = eng.get("like_count", 0)
+                    post_info["comment_count"] = eng.get("comment_count", 0)
+                    post_info["share_count"] = eng.get("share_count", 0) or 0
+                    media_list = details.get("media", []) or []
+                    post_info["media_count"] = len(media_list)
+                    posts.append(post_info)
+                    count += 1
+                    if count >= limit:
+                        break
+                except Exception:
+                    pass
+
+    return posts
 
 
 @app.get("/api/data/{platform}")
@@ -741,7 +1085,7 @@ async def get_profile(platform: str, target: str):
 
 
 @app.get("/api/data/{platform}/{target:path}/posts")
-async def list_posts(platform: str, target: str, limit: int = 150):
+async def list_posts(platform: str, target: str, limit: int = 1000):
     """List all post directories or posts.json array for a target with basic metadata."""
     try:
         target_dir = (DATA_DIR / platform / target).resolve()
@@ -755,62 +1099,7 @@ async def list_posts(platform: str, target: str, limit: int = 150):
     if not target_dir.exists():
         raise HTTPException(status_code=404, detail="Target not found")
 
-    posts = []
-    posts_json = target_dir / "posts.json"
-
-    # 1. Monolithic posts.json (used by X and Facebook)
-    if posts_json.exists():
-        try:
-            with open(posts_json, "r", encoding="utf-8") as f:
-                posts_data = json.load(f)
-            if isinstance(posts_data, list):
-                for p in posts_data[:limit]:
-                    post_id = str(p.get("post_id", ""))
-                    eng = p.get("engagement", {}) or {}
-                    media_list = p.get("media", []) or []
-                    posts.append({
-                        "post_id": post_id,
-                        "caption": (p.get("caption") or "")[:200],
-                        "posted_at": p.get("posted_at", ""),
-                        "post_type": p.get("post_type", ""),
-                        "post_url": p.get("post_url", ""),
-                        "like_count": eng.get("like_count", 0),
-                        "comment_count": eng.get("comment_count", 0),
-                        "share_count": eng.get("share_count", 0) or 0,
-                        "media_count": len(media_list)
-                    })
-                return posts
-        except Exception:
-            pass
-
-    # 2. Level 3 isolated directories (used by Instagram, Reddit, Telegram)
-    count = 0
-    for d in sorted(target_dir.iterdir(), reverse=True):
-        if d.is_dir() and d.name not in ("media", "comment_media"):
-            post_info = {"post_id": d.name}
-            details_file = d / "post_details.json"
-            if details_file.exists():
-                try:
-                    with open(details_file, "r", encoding="utf-8") as f:
-                        details = json.load(f)
-                    post_info["caption"] = (details.get("caption") or "")[:200]
-                    post_info["posted_at"] = details.get("posted_at", "")
-                    post_info["post_type"] = details.get("post_type", "")
-                    post_info["post_url"] = details.get("post_url", "")
-                    eng = details.get("engagement", {}) or {}
-                    post_info["like_count"] = eng.get("like_count", 0)
-                    post_info["comment_count"] = eng.get("comment_count", 0)
-                    post_info["share_count"] = eng.get("share_count", 0) or 0
-                    media_list = details.get("media", []) or []
-                    post_info["media_count"] = len(media_list)
-                except Exception:
-                    pass
-            posts.append(post_info)
-            count += 1
-            if count >= limit:
-                break
-
-    return posts
+    return await asyncio.to_thread(_read_posts_sync, target_dir, limit)
 
 
 @app.get("/api/data/{platform}/{target:path}/post/{post_id}")
@@ -911,11 +1200,179 @@ async def get_post_details(platform: str, target: str, post_id: str):
     return result
 
 
+@app.get("/api/data/{platform}/{target:path}/export")
+async def export_target_dossier(platform: str, target: str):
+    """Generate consolidated JSON dossier for target archive."""
+    try:
+        target_dir = (DATA_DIR / platform / target).resolve()
+        if not target_dir.is_relative_to(DATA_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Access denied")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid target path")
+
+    if not target_dir.exists():
+        raise HTTPException(status_code=404, detail="Target not found")
+
+    def _build_export():
+        dossier = {
+            "platform": platform,
+            "target": target,
+            "exported_at": datetime.now().isoformat(),
+            "profile": None,
+            "posts": [],
+            "stories": [],
+            "network": {}
+        }
+        prof_file = target_dir / "profile.json"
+        if prof_file.exists():
+            try:
+                with open(prof_file, "r", encoding="utf-8") as f:
+                    dossier["profile"] = json.load(f)
+            except Exception:
+                pass
+
+        posts_json = target_dir / "posts.json"
+        if posts_json.exists():
+            try:
+                with open(posts_json, "r", encoding="utf-8") as f:
+                    dossier["posts"] = json.load(f)
+            except Exception:
+                pass
+        else:
+            NON_POST_DIRS = {"media", "comment_media", "network", "stories", "highlights", "profile_banner"}
+            for d in sorted(target_dir.iterdir(), reverse=True):
+                if d.is_dir() and d.name.lower() not in NON_POST_DIRS:
+                    det_file = d / "post_details.json"
+                    comm_file = d / "comments.json"
+                    p_data = {"post_id": d.name}
+                    if det_file.exists():
+                        try:
+                            with open(det_file, "r", encoding="utf-8") as f:
+                                p_data.update(json.load(f))
+                        except Exception:
+                            pass
+                    if comm_file.exists():
+                        try:
+                            with open(comm_file, "r", encoding="utf-8") as f:
+                                p_data["comments"] = json.load(f)
+                        except Exception:
+                            pass
+                    dossier["posts"].append(p_data)
+
+        stories_file = target_dir / "stories" / "stories.json"
+        if stories_file.exists():
+            try:
+                with open(stories_file, "r", encoding="utf-8") as f:
+                    dossier["stories"] = json.load(f)
+            except Exception:
+                pass
+
+        return dossier
+
+    data = await asyncio.to_thread(_build_export)
+    from fastapi.responses import JSONResponse
+    clean_fn = target.replace("/", "_")
+    return JSONResponse(
+        content=data,
+        headers={"Content-Disposition": f'attachment; filename="{platform}_{clean_fn}_dossier.json"'}
+    )
+
+
+@app.get("/api/data/{platform}/{target:path}/stories")
+async def get_stories_data(platform: str, target: str):
+    """Retrieve active 24-hour stories for target."""
+    try:
+        target_dir = (DATA_DIR / platform / target).resolve()
+        if not target_dir.is_relative_to(DATA_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Access denied")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid target path")
+
+    stories_file = target_dir / "stories" / "stories.json"
+    if not stories_file.exists():
+        return {"target": target, "count": 0, "stories": []}
+
+    try:
+        with open(stories_file, "r", encoding="utf-8") as f:
+            stories_data = json.load(f)
+        rel_target = os.path.relpath(target_dir, DATA_DIR).replace("\\", "/")
+        for s in stories_data:
+            if s.get("local_path"):
+                s["media_url_local"] = f"/api/media/{rel_target}/{s['local_path']}"
+        return {"target": target, "count": len(stories_data), "stories": stories_data}
+    except Exception as e:
+        return {"target": target, "count": 0, "stories": [], "error": str(e)}
+
+
+@app.get("/api/data/{platform}/{target:path}/highlights")
+async def get_highlights_data(platform: str, target: str):
+    """Retrieve curated highlight albums for target."""
+    try:
+        target_dir = (DATA_DIR / platform / target).resolve()
+        if not target_dir.is_relative_to(DATA_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Access denied")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid target path")
+
+    hl_file = target_dir / "highlights" / "highlights.json"
+    if not hl_file.exists():
+        return {"target": target, "count": 0, "highlights": []}
+
+    try:
+        with open(hl_file, "r", encoding="utf-8") as f:
+            hl_data = json.load(f)
+        rel_target = os.path.relpath(target_dir, DATA_DIR).replace("\\", "/")
+        for album in hl_data:
+            for s in album.get("stories", []) or []:
+                if s.get("local_path"):
+                    s["media_url_local"] = f"/api/media/{rel_target}/{s['local_path']}"
+        return {"target": target, "count": len(hl_data), "highlights": hl_data}
+    except Exception as e:
+        return {"target": target, "count": 0, "highlights": [], "error": str(e)}
+
+
+@app.get("/api/data/{platform}/{target:path}/network/{network_type}")
+async def get_network_data(platform: str, target: str, network_type: str):
+    """Retrieve followers or following network list for target."""
+    try:
+        target_dir = (DATA_DIR / platform / target).resolve()
+        if not target_dir.is_relative_to(DATA_DIR.resolve()):
+            raise HTTPException(status_code=403, detail="Access denied")
+    except HTTPException:
+        raise
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid target path")
+
+    clean_type = "followers" if "follower" in network_type.lower() else "following"
+    net_file = target_dir / "network" / f"{clean_type}.json"
+    if not net_file.exists():
+        return {"target": target, "network_type": clean_type, "count": 0, "users": []}
+
+    try:
+        with open(net_file, "r", encoding="utf-8") as f:
+            net_data = json.load(f)
+        return {"target": target, "network_type": clean_type, "count": len(net_data), "users": net_data}
+    except Exception as e:
+        return {"target": target, "network_type": clean_type, "count": 0, "users": [], "error": str(e)}
+
+
 # ── Media Serving ─────────────────────────────────────
  
 @app.get("/api/media/{path:path}")
 async def serve_media(path: str):
     """Serve downloaded media files from the data directory with path traversal protection and security headers."""
+    ALLOWED_MEDIA_EXTENSIONS = {
+        ".jpg", ".jpeg", ".png", ".webp", ".gif",
+        ".mp4", ".webm", ".m4v", ".mov", ".avif",
+        ".mp3", ".ogg", ".wav"
+    }
+
     try:
         media_file = (DATA_DIR / path).resolve()
         if not media_file.is_relative_to(DATA_DIR.resolve()):
@@ -927,6 +1384,10 @@ async def serve_media(path: str):
 
     if not media_file.exists() or not media_file.is_file():
         raise HTTPException(status_code=404, detail="Media not found")
+
+    # Reject non-media file types to prevent sensitive file extraction (e.g. proxies.json, manifest, code)
+    if media_file.suffix.lower() not in ALLOWED_MEDIA_EXTENSIONS:
+        raise HTTPException(status_code=403, detail="Access denied: Only approved media file types can be served")
 
     response = FileResponse(str(media_file))
     response.headers["X-Content-Type-Options"] = "nosniff"
@@ -970,6 +1431,11 @@ async def upload_cookie(platform: str = Form(...), file: UploadFile = File(...))
     safe_filename = Path(file.filename or "").name
     if not safe_filename or not safe_filename.endswith(".txt"):
         raise HTTPException(status_code=400, detail="Only .txt cookie files are accepted")
+
+    from utils.storage import sanitize_path_segment
+    base_name = safe_filename[:-4]
+    clean_base = sanitize_path_segment(base_name)
+    safe_filename = f"{clean_base}.txt"
 
     platform_dir = (COOKIES_DIR / plat_lower).resolve()
     if not platform_dir.is_relative_to(COOKIES_DIR.resolve()):
@@ -1016,6 +1482,471 @@ async def delete_cookie(platform: str, filename: str):
     return {"status": "deleted", "filename": clean_filename, "platform": clean_platform}
 
 
+# ──────────────────────────────────────────────────────
+# Autonomous Re-scraping Engine & Comment Delta Manager
+# ──────────────────────────────────────────────────────
+class AutoSyncManager:
+    """Manages the autonomous background scheduler daemon for periodic re-scraping and comment delta synchronization."""
+
+    def __init__(self):
+        self.running: bool = False
+        self.task: Optional[asyncio.Task] = None
+        self.stop_event: asyncio.Event = asyncio.Event()
+        self.ws_clients: set = set()
+        self.logs: list = []
+        self.current_target: Optional[str] = None
+        self.last_cycle_summary: Optional[dict] = None
+        self.config = {
+            "default_interval": "4h",
+            "active_window_days": 7,
+            "pacing": "balanced",
+            "concurrency": 2,
+            "proxy": None
+        }
+        self.stats = {
+            "cycles_completed": 0,
+            "targets_scraped": 0,
+            "posts_found": 0,
+            "comments_found": 0
+        }
+
+    def to_dict(self) -> dict:
+        from utils.target_registry import load_target_manifest, format_seconds_human
+        manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+        due_entries = [e for e in manifest.values() if e.enabled and e.to_dict().get("is_due")]
+        
+        next_due_in = None
+        now_dt = datetime.now(timezone.utc)
+        for e in manifest.values():
+            if e.enabled and e.next_run_at:
+                try:
+                    n_dt = datetime.fromisoformat(e.next_run_at.replace("Z", "+00:00"))
+                    diff = (n_dt - now_dt).total_seconds()
+                    if next_due_in is None or diff < next_due_in:
+                        next_due_in = max(0, int(diff))
+                except Exception:
+                    pass
+
+        return {
+            "running": self.running,
+            "current_target": self.current_target,
+            "total_monitored": len(manifest),
+            "due_count": len(due_entries),
+            "next_due_in_sec": next_due_in,
+            "next_due_in_human": format_seconds_human(next_due_in) if next_due_in is not None else "Now",
+            "config": self.config,
+            "stats": self.stats,
+            "last_cycle": self.last_cycle_summary
+        }
+
+    def broadcast_sync(self, payload: dict):
+        self.logs.append(payload)
+        if len(self.logs) > 2000:
+            self.logs = self.logs[-1500:]
+        if _loop and not _loop.is_closed():
+            asyncio.run_coroutine_threadsafe(self._broadcast(payload), _loop)
+
+    async def _broadcast(self, payload: dict):
+        dead = set()
+        for ws in list(self.ws_clients):
+            try:
+                await ws.send_json(payload)
+            except Exception:
+                dead.add(ws)
+        self.ws_clients -= dead
+
+    def start(self):
+        if self.running:
+            return
+        self.running = True
+        self.stop_event.clear()
+        self.task = asyncio.create_task(self._run_loop())
+
+    def stop(self):
+        if not self.running:
+            return
+        self.running = False
+        self.stop_event.set()
+        if self.task and not self.task.done():
+            self.task.cancel()
+        self.broadcast_sync({
+            "type": "log",
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "level": "INFO",
+            "message": "Autonomous Auto-Sync Engine paused."
+        })
+
+    async def _run_loop(self):
+        from utils.target_registry import parse_time_interval, format_seconds_human, load_target_manifest
+        from main import run_auto_sync_pass
+        import random
+
+        self.broadcast_sync({
+            "type": "log",
+            "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "level": "INFO",
+            "message": f"Autonomous Engine activated (Cadence: {self.config.get('default_interval', '4h')}, Active Window: {self.config.get('active_window_days', 7)}d)."
+        })
+
+        while self.running:
+            try:
+                sec_interval = parse_time_interval(self.config.get("default_interval", "4h"))
+                window_days = int(self.config.get("active_window_days", 7))
+                
+                # Execute single pass in dedicated worker thread
+                summary = await asyncio.to_thread(
+                    run_auto_sync_pass,
+                    output_dir=str(DATA_DIR),
+                    default_interval_sec=sec_interval,
+                    active_window_days=window_days,
+                    proxy=self.config.get("proxy"),
+                    pacing=self.config.get("pacing", "balanced"),
+                    concurrency=int(self.config.get("concurrency", 2)),
+                    force_all=False
+                )
+
+                self.last_cycle_summary = summary
+                self.stats["cycles_completed"] += 1
+                self.stats["targets_scraped"] += summary["targets_succeeded"]
+                self.stats["posts_found"] += summary["new_posts_total"]
+                self.stats["comments_found"] += summary["new_comments_total"]
+
+                self.broadcast_sync({
+                    "type": "cycle_complete",
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "level": "INFO",
+                    "message": f"Cycle complete: {summary['targets_succeeded']}/{summary['targets_due']} targets scraped. +{summary['new_posts_total']} posts, +{summary['new_comments_total']} comments.",
+                    "summary": summary,
+                    "stats": self.stats
+                })
+
+                # 5.3 Sentinel Watchlist: Check for high-risk IOCs on newly scraped items
+                if summary.get("new_posts_total", 0) > 0:
+                    try:
+                        import sqlite3
+                        db_p = DATA_DIR / "vault_index.db"
+                        if db_p.exists():
+                            conn = sqlite3.connect(f"file:{db_p}?mode=ro", uri=True)
+                            cur = conn.cursor()
+                            cur.execute("""
+                                SELECT platform, target, entity_type, entity_value, post_id
+                                FROM vault_entities
+                                ORDER BY id DESC LIMIT 5
+                            """)
+                            for r_plat, r_tgt, r_etype, r_eval, r_pid in cur.fetchall():
+                                if "crypto" in r_etype or "phone" in r_etype:
+                                    self.broadcast_sync({
+                                        "type": "sentinel_alert",
+                                        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                                        "level": "WARNING",
+                                        "message": f"🚨 Sentinel Watchlist Alert: High-risk {r_etype.upper()} detected on @{r_tgt} ({r_plat.upper()})! Value: {r_eval}"
+                                    })
+                            conn.close()
+                    except Exception as ex:
+                        logger.debug(f"Sentinel alert trigger check error: {ex}")
+
+                manifest = load_target_manifest(base_output_dir=str(DATA_DIR), default_interval_sec=sec_interval)
+                now_dt = datetime.now(timezone.utc)
+                min_wait = sec_interval
+                for entry in manifest.values():
+                    if entry.enabled and entry.next_run_at:
+                        try:
+                            n_dt = datetime.fromisoformat(entry.next_run_at.replace("Z", "+00:00"))
+                            diff = (n_dt - now_dt).total_seconds()
+                            if 0 < diff < min_wait:
+                                min_wait = diff
+                        except Exception:
+                            pass
+
+                min_wait = max(30, int(min_wait))
+                applied_wait = max(20, int(min_wait * random.uniform(0.95, 1.05)))
+                self.broadcast_sync({
+                    "type": "log",
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "level": "INFO",
+                    "message": f"Scheduler sleeping for ~{format_seconds_human(applied_wait)} until next target is due."
+                })
+
+                try:
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=applied_wait)
+                    if self.stop_event.is_set():
+                        break
+                except asyncio.TimeoutError:
+                    pass
+
+            except asyncio.CancelledError:
+                break
+            except Exception as e:
+                self.broadcast_sync({
+                    "type": "log",
+                    "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                    "level": "ERROR",
+                    "message": f"Error in auto-sync cycle: {e}"
+                })
+                try:
+                    await asyncio.wait_for(self.stop_event.wait(), timeout=60)
+                except asyncio.TimeoutError:
+                    pass
+
+
+auto_sync_mgr = AutoSyncManager()
+
+
+# ── Auto-Sync REST Endpoints ─────────────────────────
+
+@app.get("/api/auto-sync/status")
+async def get_auto_sync_status():
+    """Get status of the autonomous background re-scraper."""
+    return auto_sync_mgr.to_dict()
+
+
+@app.get("/api/auto-sync/targets")
+async def get_auto_sync_targets():
+    """Return all cataloged targets with their sync schedules, post counts, and due times."""
+    from utils.target_registry import load_target_manifest
+    manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+    targets_list = [entry.to_dict() for entry in manifest.values()]
+    targets_list.sort(key=lambda t: (not t.get("is_due", False), t.get("platform", ""), t.get("target_name", "")))
+    return {
+        "count": len(targets_list),
+        "targets": targets_list
+    }
+
+
+@app.post("/api/auto-sync/targets/{target_key}/interval")
+async def set_target_interval(target_key: str, req: TargetIntervalRequest):
+    """Set custom re-scrape interval for a specific target (e.g. '30m', '2h', '1d')."""
+    from utils.target_registry import load_target_manifest, save_target_manifest, parse_time_interval
+    manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+    entry = manifest.get(target_key)
+    if not entry:
+        raise HTTPException(status_code=404, detail=f"Target '{target_key}' not found in catalog")
+
+    new_sec = parse_time_interval(req.interval)
+    entry.rescrape_interval_sec = new_sec
+    now_dt = datetime.now(timezone.utc)
+    if entry.last_scraped_at:
+        try:
+            last_dt = datetime.fromisoformat(entry.last_scraped_at.replace("Z", "+00:00"))
+            entry.next_run_at = (last_dt + timedelta(seconds=new_sec)).isoformat().replace("+00:00", "Z")
+        except Exception:
+            entry.next_run_at = now_dt.isoformat().replace("+00:00", "Z")
+    else:
+        entry.next_run_at = now_dt.isoformat().replace("+00:00", "Z")
+
+    save_target_manifest(manifest)
+    return {"status": "success", "target": entry.to_dict()}
+
+
+@app.post("/api/auto-sync/targets/{target_key}/toggle")
+async def toggle_target_enabled(target_key: str, req: TargetToggleRequest):
+    """Enable or pause autonomous scanning for a specific target."""
+    from utils.target_registry import load_target_manifest, save_target_manifest
+    manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+    entry = manifest.get(target_key)
+    if not entry:
+        raise HTTPException(status_code=404, detail=f"Target '{target_key}' not found in catalog")
+
+    if req.enabled is not None:
+        entry.enabled = req.enabled
+    else:
+        entry.enabled = not entry.enabled
+
+    save_target_manifest(manifest)
+    return {"status": "success", "target": entry.to_dict()}
+
+
+@app.post("/api/auto-sync/targets/{target_key}/scan-now")
+async def scan_target_now(target_key: str):
+    """Trigger immediate on-demand synchronization for a specific target in background thread."""
+    from utils.target_registry import load_target_manifest, record_target_scrape_outcome
+    from main import process_single_target, InstagramScraper, FacebookScraper, XScraper, TelegramScraper, RedditScraper
+    manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+    entry = manifest.get(target_key)
+    if not entry:
+        raise HTTPException(status_code=404, detail=f"Target '{target_key}' not found in catalog")
+
+    entry.status = "scraping"
+    auto_sync_mgr.broadcast_sync({
+        "type": "log",
+        "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "level": "INFO",
+        "message": f"Manual on-demand sync triggered for {entry.platform.upper()} {entry.target_name}."
+    })
+
+    def _do_single_scan():
+        plat_lower = entry.platform.lower()
+        if plat_lower == "instagram": scraper_cls = InstagramScraper
+        elif plat_lower in ("x", "twitter"): scraper_cls = XScraper
+        elif plat_lower == "telegram": scraper_cls = TelegramScraper
+        elif plat_lower == "reddit": scraper_cls = RedditScraper
+        else: scraper_cls = FacebookScraper
+
+        stats = {"attempted": 0, "succeeded": 0, "posts_scraped": 0, "comments_scraped": 0, "media_downloaded": 0, "errors": []}
+        lock = threading.Lock()
+        logger = logging.getLogger("social_scraper.auto_sync")
+
+        try:
+            process_single_target(
+                platform=plat_lower,
+                raw_username=entry.target_name,
+                scraper_cls=scraper_cls,
+                cookies_override=None,
+                max_posts=50,
+                max_comments=10,
+                download_media=True,
+                output_dir=str(DATA_DIR),
+                hashtag=entry.is_hashtag,
+                force=False,
+                logger=logger,
+                global_stats=stats,
+                stats_lock=lock,
+                worker_tag=f"SyncNow-{entry.target_name[:10]}",
+                concurrency=2,
+                active_window_days=entry.active_window_days
+            )
+            success = stats["succeeded"] > 0 or len(stats["errors"]) == 0
+            err_msg = stats["errors"][0][2] if stats["errors"] else None
+            record_target_scrape_outcome(
+                platform=entry.platform,
+                target_name=entry.target_name,
+                is_hashtag=entry.is_hashtag,
+                success=success,
+                new_posts_scraped=stats["posts_scraped"],
+                new_comments_scraped=stats["comments_scraped"],
+                error_message=err_msg,
+                base_output_dir=str(DATA_DIR)
+            )
+            auto_sync_mgr.broadcast_sync({
+                "type": "log",
+                "timestamp": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                "level": "INFO",
+                "message": f"On-demand sync completed for {entry.target_name}: +{stats['posts_scraped']} posts, +{stats['comments_scraped']} comments."
+            })
+        except Exception as ex:
+            record_target_scrape_outcome(
+                platform=entry.platform,
+                target_name=entry.target_name,
+                is_hashtag=entry.is_hashtag,
+                success=False,
+                error_message=str(ex),
+                base_output_dir=str(DATA_DIR)
+            )
+
+    threading.Thread(target=_do_single_scan, daemon=True).start()
+    return {"status": "scanning", "target_key": target_key}
+
+
+@app.post("/api/auto-sync/config")
+async def update_auto_sync_config(req: AutoSyncConfigRequest):
+    """Update global auto-sync configuration."""
+    from utils.target_registry import parse_time_interval, save_target_manifest, load_target_manifest
+    if req.interval:
+        auto_sync_mgr.config["default_interval"] = req.interval
+    if req.active_window_days is not None:
+        auto_sync_mgr.config["active_window_days"] = max(1, req.active_window_days)
+    if req.pacing:
+        auto_sync_mgr.config["pacing"] = req.pacing
+    if req.concurrency:
+        auto_sync_mgr.config["concurrency"] = min(10, max(1, req.concurrency))
+
+    manifest = load_target_manifest(base_output_dir=str(DATA_DIR))
+    save_target_manifest(
+        manifest,
+        global_config={
+            "default_interval_sec": parse_time_interval(auto_sync_mgr.config["default_interval"]),
+            "active_window_days": auto_sync_mgr.config["active_window_days"]
+        }
+    )
+    return {"status": "success", "config": auto_sync_mgr.config}
+
+
+@app.post("/api/auto-sync/start")
+async def start_auto_sync(req: Optional[AutoSyncConfigRequest] = None):
+    """Start the autonomous auto-sync engine loop."""
+    if req:
+        if req.interval:
+            auto_sync_mgr.config["default_interval"] = req.interval
+        if req.active_window_days is not None:
+            auto_sync_mgr.config["active_window_days"] = max(1, req.active_window_days)
+        if req.pacing:
+            auto_sync_mgr.config["pacing"] = req.pacing
+        if req.concurrency:
+            auto_sync_mgr.config["concurrency"] = min(10, max(1, req.concurrency))
+
+    auto_sync_mgr.start()
+    return {"status": "started", "config": auto_sync_mgr.config}
+
+
+@app.post("/api/auto-sync/stop")
+async def stop_auto_sync():
+    """Stop/pause the autonomous auto-sync engine loop."""
+    auto_sync_mgr.stop()
+    return {"status": "stopped"}
+
+
+@app.websocket("/ws/auto-sync")
+async def websocket_auto_sync(websocket: WebSocket):
+    """WebSocket stream for real-time auto-sync engine telemetry and logs."""
+    if not _validate_ws_origin(websocket):
+        await websocket.close(code=1008)
+        return
+
+    await websocket.accept()
+    auto_sync_mgr.ws_clients.add(websocket)
+    try:
+        for log in auto_sync_mgr.logs[-100:]:
+            await websocket.send_json(log)
+        while True:
+            await websocket.receive_text()
+    except (WebSocketDisconnect, Exception):
+        pass
+    finally:
+        auto_sync_mgr.ws_clients.discard(websocket)
+
+
+# ── Telemetry & Reliability Endpoints ─────────────────
+
+@app.get("/api/telemetry/stats")
+def get_telemetry_stats(platform: Optional[str] = None, hours: int = 24):
+    """Query aggregate scraping reliability statistics."""
+    safe_hours = max(1, min(int(hours or 24), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.query_stats(platform=platform, hours=safe_hours)
+
+
+@app.get("/api/telemetry/recent")
+def get_recent_telemetry(platform: Optional[str] = None, limit: int = 50):
+    """Query recent scrape telemetry attempts for inspection."""
+    safe_limit = max(1, min(int(limit or 50), 500))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.get_recent_attempts(limit=safe_limit, platform=platform)
+
+
+@app.get("/api/telemetry/missing-fields")
+def get_telemetry_missing_fields(platform: str, content_type: str = "post", hours: int = 168):
+    """Analyze missing field frequencies for early schema drift warning."""
+    safe_hours = max(1, min(int(hours or 168), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return db.get_field_missing_rates(platform=platform, content_type=content_type, hours=safe_hours)
+
+
+@app.get("/api/telemetry/sentry-rate")
+def get_sentry_rate(hours: int = 1):
+    """Query recent LLM sentry escalation rate."""
+    safe_hours = max(1, min(int(hours or 1), 8760))
+    from utils.telemetry import get_telemetry_db
+    from config import TELEMETRY_DB_DIR
+    db = get_telemetry_db(TELEMETRY_DB_DIR)
+    return {"sentry_invocation_rate": db.get_sentry_invocation_rate(hours=safe_hours)}
+
+
 # ── Static Files (must be last) ──────────────────────
 
 if STATIC_DIR.exists():
@@ -1027,11 +1958,22 @@ if STATIC_DIR.exists():
 # ──────────────────────────────────────────────────────
 if __name__ == "__main__":
     import webbrowser
+    import argparse
+    parser = argparse.ArgumentParser(description="Osam Social Scraper Dashboard")
+    parser.add_argument("--host", "-H", type=str, default=os.environ.get("HOST", "127.0.0.1"), help="Host IP to bind to (default: 127.0.0.1)")
+    parser.add_argument("--port", "-p", type=int, default=int(os.environ.get("PORT", 8000)), help="Port to run on")
+    parser.add_argument("--no-browser", action="store_true", help="Don't open browser")
+    args, _ = parser.parse_known_args()
+    host = args.host
+    port = args.port
+
     print(f"\n  Social Scraper Dashboard")
     print(f"  ========================")
-    print(f"  Server:  http://localhost:8000")
+    print(f"  Server:  http://{host}:{port}")
     print(f"  Data:    {DATA_DIR}")
     print(f"  Cookies: {COOKIES_DIR}")
     print()
-    webbrowser.open("http://localhost:8000")
-    uvicorn.run(app, host="0.0.0.0", port=8000)
+    if not args.no_browser:
+        webbrowser.open(f"http://localhost:{port}")
+    uvicorn.run(app, host=host, port=port)
+

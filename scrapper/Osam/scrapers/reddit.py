@@ -7,7 +7,7 @@ from typing import List, Dict, Any, Tuple, Optional
 from urllib.parse import urlparse
 
 from models.profile import UserProfile, Identity, BioStats
-from models.post import Post, Engagement, MediaItem, Liker
+from models.post import Post, Engagement, MediaItem, Liker, LocationData
 from models.comment import Comment, Reply
 from scrapers.base import BaseScraper, ProfileNotFoundError, PrivateProfileError, DetectionError
 from utils.media import get_file_extension
@@ -150,6 +150,9 @@ class RedditScraper(BaseScraper):
                 sub_status = safe_evaluate(page, """
                     () => {
                         const text = document.body ? document.body.innerText : '';
+                        if (text.includes("blocked by network security") || text.includes("Whoa there, pardner!") || window.location.href.includes("js_challenge=1")) {
+                            return { status: "blocked" };
+                        }
                         if (text.includes("Community not found") || text.includes("nobody on Reddit goes by that name") || text.includes("404 Not Found")) {
                             return { status: "not_found" };
                         }
@@ -163,7 +166,9 @@ class RedditScraper(BaseScraper):
                     }
                 """)
 
-                if sub_status.get("status") == "not_found":
+                if sub_status.get("status") == "blocked":
+                    self.logger.warning(f"Reddit web session encountered security check for r/{sub_name}. Falling back to RSS feed.")
+                elif sub_status.get("status") == "not_found":
                     result_container["error"] = f"Subreddit 'r/{sub_name}' not found."
                     result_container["error_type"] = "ProfileNotFoundError"
                     return
@@ -200,50 +205,96 @@ class RedditScraper(BaseScraper):
                     }
                 """)
 
-                # Fetch initial post list via in-page JSON API for high fidelity
+                # Fetch post list via in-page JSON API with cursor pagination (?after=...)
                 js_fetch_posts = """
-                async (sub) => {
-                    try {
-                        const res = await fetch(`/r/${sub}/new.json?limit=100`, {
-                            headers: { 'Accept': 'application/json' }
-                        });
-                        if (res.status === 200) {
-                            const data = await res.json();
-                            return { status: 200, data };
+                async (args) => {
+                    const sub = args.sub;
+                    const maxPosts = args.maxPosts || 100;
+                    let allIds = [];
+                    let after = null;
+                    let pages = 0;
+                    const maxPages = Math.min(30, Math.ceil(maxPosts / 25) + 3);
+
+                    while (allIds.length < maxPosts && pages < maxPages) {
+                        pages++;
+                        let url = `/r/${sub}/new.json?limit=100`;
+                        if (after) {
+                            url += `&after=${encodeURIComponent(after)}`;
                         }
-                        return { status: res.status };
-                    } catch (e) {
-                        return { status: 500, error: e.toString() };
+                        try {
+                            const res = await fetch(url, {
+                                headers: { 'Accept': 'application/json' }
+                            });
+                            if (res.status !== 200) break;
+                            const json = await res.json();
+                            const children = json?.data?.children || [];
+                            if (!children.length) break;
+
+                            for (const child of children) {
+                                const pData = child?.data;
+                                const pid = pData?.id;
+                                if (pid && !allIds.includes(pid)) {
+                                    allIds.push(pid);
+                                    if (allIds.length >= maxPosts) break;
+                                }
+                            }
+
+                            after = json?.data?.after;
+                            if (!after) break;
+
+                            // Gentle pacing between pagination pages
+                            await new Promise(r => setTimeout(r, 600));
+                        } catch (e) {
+                            break;
+                        }
                     }
+                    return { status: 200, ids: allIds };
                 }
                 """
-                api_res = safe_evaluate(page, js_fetch_posts, sub_name)
+                api_res = safe_evaluate(page, js_fetch_posts, {"sub": sub_name, "maxPosts": self.max_posts})
                 post_ids = []
 
-                if api_res.get("status") == 200:
-                    children = api_res.get("data", {}).get("data", {}).get("children", [])
-                    for child in children:
-                        p_data = child.get("data", {})
-                        p_id = p_data.get("id")
-                        if p_id and p_id not in post_ids:
-                            post_ids.append(p_id)
+                if isinstance(api_res, dict) and api_res.get("status") == 200 and api_res.get("ids"):
+                    post_ids = api_res["ids"]
 
                 # DOM fallback for post ID discovery if API returned empty
                 if not post_ids:
                     dom_ids = safe_evaluate(page, """
-                        () => {
+                        async (maxPosts) => {
                             const ids = [];
-                            const posts = document.querySelectorAll('shreddit-post, article, div[data-testid="post-container"]');
-                            for (const p of posts) {
-                                const idAttr = p.getAttribute('id') || p.getAttribute('data-fullname') || '';
-                                const cleanId = idAttr.replace(/^t3_/, '');
-                                if (cleanId && !ids.includes(cleanId)) {
-                                    ids.push(cleanId);
+                            let scrolls = 0;
+                            const maxScrolls = Math.min(50, Math.ceil(maxPosts / 5) + 5);
+                            let lastCount = 0;
+                            let sameCountRepeats = 0;
+
+                            while (ids.length < maxPosts && scrolls < maxScrolls) {
+                                scrolls++;
+                                const posts = document.querySelectorAll('shreddit-post, article, div[data-testid="post-container"]');
+                                for (const p of posts) {
+                                    const idAttr = p.getAttribute('id') || p.getAttribute('data-fullname') || '';
+                                    const cleanId = idAttr.replace(/^t3_/, '');
+                                    if (cleanId && !ids.includes(cleanId)) {
+                                        ids.push(cleanId);
+                                        if (ids.length >= maxPosts) break;
+                                    }
                                 }
+
+                                if (ids.length >= maxPosts) break;
+
+                                if (ids.length === lastCount) {
+                                    sameCountRepeats++;
+                                    if (sameCountRepeats >= 3) break;
+                                } else {
+                                    sameCountRepeats = 0;
+                                    lastCount = ids.length;
+                                }
+
+                                window.scrollBy(0, window.innerHeight * 2);
+                                await new Promise(r => setTimeout(r, 1000));
                             }
                             return ids;
                         }
-                    """)
+                    """, self.max_posts)
                     if dom_ids:
                         post_ids = dom_ids
 
@@ -361,6 +412,26 @@ class RedditScraper(BaseScraper):
         except Exception as nav_err:
             self.logger.debug(f"Navigation to {post_url} note: {nav_err}")
 
+        # Check if page is blocked by network security, Turnstile, or CAPTCHA
+        is_blocked = safe_evaluate(page, """
+            () => {
+                const text = document.body ? document.body.innerText : '';
+                return text.includes("blocked by network security") || 
+                       text.includes("Whoa there, pardner!") ||
+                       text.includes("Our CDN was unable to reach our servers") ||
+                       text.includes("Prove your humanity") ||
+                       window.location.href.includes("js_challenge=1") ||
+                       window.location.href.includes("/login/?reason=lor2");
+            }
+        """)
+        if is_blocked:
+            self.logger.warning(f"Browser encountered security challenge/rate limit for post {post_id_clean}. Falling back to RSS feed stream...")
+            rss_post = self._fetch_post_from_rss(sub_name, post_id_clean)
+            if rss_post:
+                self.logger.info(f"Successfully extracted post {post_id_clean} via RSS stream fallback.")
+                return rss_post
+            raise DetectionError(f"Reddit rate limit / security challenge detected for post {post_id_clean} ('blocked by network security').")
+
         # Fetch post details and comment tree via in-page JSON endpoint
         js_fetch_comments = """
         async (args) => {
@@ -405,6 +476,12 @@ class RedditScraper(BaseScraper):
             """)
             post_data = dom_post or {}
 
+        if not post_data or not post_data.get("title"):
+            rss_post = self._fetch_post_from_rss(sub_name, post_id_clean)
+            if rss_post:
+                self.logger.info(f"Extracted post {post_id_clean} via RSS stream fallback.")
+                return rss_post
+
         # 1. Parse Post Metadata
         title = post_data.get("title", "")
         selftext = post_data.get("selftext", "")
@@ -426,16 +503,52 @@ class RedditScraper(BaseScraper):
             original_post_url = f"https://www.reddit.com{source_post_data.get('permalink', '')}"
 
         # Native Reddit Video (v.redd.it)
-        if source_post_data.get("is_video") and source_post_data.get("media"):
-            v_data = source_post_data["media"].get("reddit_video", {})
-            v_url = v_data.get("fallback_url") or v_data.get("hls_url") or ""
+        v_data = None
+        if source_post_data.get("is_video"):
+            v_data = (source_post_data.get("media") or source_post_data.get("secure_media") or {}).get("reddit_video", {})
+        elif (source_post_data.get("preview") or {}).get("reddit_video_preview"):
+            v_data = source_post_data["preview"]["reddit_video_preview"]
+
+        if v_data:
+            v_url = v_data.get("fallback_url") or v_data.get("hls_url") or v_data.get("dash_url") or ""
             if v_url:
+                # Build rich video metadata including stream manifests and fallback URLs
+                video_meta = {
+                    "duration_sec": v_data.get("duration"),
+                    "width": v_data.get("width"),
+                    "height": v_data.get("height"),
+                    "fallback_url": v_data.get("fallback_url"),
+                    "hls_url": v_data.get("hls_url"),
+                    "dash_url": v_data.get("dash_url"),
+                    "scrubber_media_url": v_data.get("scrubber_media_url"),
+                    "has_audio": v_data.get("has_audio", False)
+                }
+
+                # Check for preview images / video thumbnails
+                preview_images = (source_post_data.get("preview") or {}).get("images", [])
+                if preview_images:
+                    p_img = preview_images[0].get("source", {}).get("url")
+                    if p_img:
+                        video_meta["thumbnail_url"] = p_img.replace("&amp;", "&")
+                    # Check for mp4 variant preview
+                    p_mp4 = preview_images[0].get("variants", {}).get("mp4", {}).get("source", {}).get("url")
+                    if p_mp4:
+                        video_meta["preview_mp4_url"] = p_mp4.replace("&amp;", "&")
+
+                if "thumbnail_url" not in video_meta:
+                    raw_thumb = source_post_data.get("thumbnail")
+                    if raw_thumb and raw_thumb.startswith("http"):
+                        video_meta["thumbnail_url"] = raw_thumb
+
                 media_list.append(MediaItem(
                     media_index=0,
                     media_type="video",
                     media_url=v_url,
                     local_path=f"media/{post_id_clean}_0.mp4",
-                    duration_sec=v_data.get("duration")
+                    width=v_data.get("width"),
+                    height=v_data.get("height"),
+                    duration_sec=v_data.get("duration"),
+                    video_info=video_meta
                 ))
                 post_type = "video"
         # Reddit Gallery (Carousel)
@@ -650,6 +763,14 @@ class RedditScraper(BaseScraper):
         hashtags = re.findall(r"#(\w+)", full_caption)
         mentions = re.findall(r"u/(\w+)", full_caption)
 
+        # Extract flair-based or subreddit location if present
+        loc_data = None
+        flair_str = post_data.get("author_flair_text") or post_data.get("link_flair_text")
+        if flair_str and isinstance(flair_str, str):
+            clean_flair = flair_str.strip("[]() ")
+            if 1 < len(clean_flair) < 40:
+                loc_data = LocationData(name=clean_flair, city=clean_flair)
+
         post_obj = Post(
             post_id=post_id_clean,
             post_url=f"https://www.reddit.com{permalink}",
@@ -667,7 +788,101 @@ class RedditScraper(BaseScraper):
                 view_count=post_data.get("view_count")
             ),
             media=media_list,
+            location=loc_data,
             comments=parsed_comments
         )
 
         return post_obj
+
+    def _fetch_post_from_rss(self, sub_name: str, post_id_clean: str) -> Optional[Post]:
+        """Extract post metadata and media from Reddit RSS feed as stealth fallback when browser is challenged."""
+        import httpx
+        import xml.etree.ElementTree as ET
+        import html
+        rss_url = f"https://www.reddit.com/r/{sub_name}/comments/{post_id_clean}/.rss"
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
+            'Accept': 'application/atom+xml,application/xml,text/xml;q=0.9,*/*;q=0.8',
+        }
+        try:
+            r = httpx.get(rss_url, headers=headers, follow_redirects=True, timeout=12)
+            if r.status_code == 200 and r.text:
+                clean_xml = re.sub(r'<!DOCTYPE[^>]*>', '', r.text, flags=re.IGNORECASE)
+                clean_xml = re.sub(r'<!ENTITY[^>]*>', '', clean_xml, flags=re.IGNORECASE)
+                root = ET.fromstring(clean_xml)
+                ns = {'atom': 'http://www.w3.org/2005/Atom'}
+                entry = root.find('atom:entry', ns)
+                if entry is not None:
+                    t_el = entry.find('atom:title', ns)
+                    title = (t_el.text or '').strip() if t_el is not None else ''
+
+                    a_el = entry.find('atom:author/atom:name', ns)
+                    author_raw = (a_el.text or '').strip() if a_el is not None else ''
+                    author = author_raw.replace('/u/', '').strip() or 'anonymous'
+
+                    pub_el = entry.find('atom:published', ns)
+                    pub_text = pub_el.text if pub_el is not None else None
+                    posted_at = format_iso_timestamp(pub_text)
+
+                    content_el = entry.find('atom:content', ns)
+                    raw_content = content_el.text or '' if content_el is not None else ''
+                    clean_content = html.unescape(raw_content)
+
+                    # Extract media links
+                    media_list = []
+                    # 1. Image links (i.redd.it or common extensions)
+                    img_matches = re.findall(r'href=["\'](https?://i\.redd\.it/[^\s"\']+)["\']', clean_content)
+                    if not img_matches:
+                        img_matches = re.findall(r'href=["\'](https?://[^\s"\']+\.(?:jpg|jpeg|png|webp|gif))["\']', clean_content)
+                    # 2. Video links (v.redd.it)
+                    video_matches = re.findall(r'href=["\'](https?://v\.redd\.it/[^\s"\']+)["\']', clean_content)
+
+                    post_type = "text"
+                    if video_matches:
+                        v_base = video_matches[0].rstrip('/')
+                        media_list.append(MediaItem(
+                            media_index=0,
+                            media_type="video",
+                            media_url=f"{v_base}/DASH_720.mp4?source=fallback",
+                            local_path=f"media/{post_id_clean}_0.mp4",
+                            video_info={
+                                "hls_url": f"{v_base}/HLSPlaylist.m3u8",
+                                "dash_url": f"{v_base}/DASHPlaylist.mpd",
+                                "fallback_url": f"{v_base}/DASH_720.mp4?source=fallback"
+                            }
+                        ))
+                        post_type = "video"
+                    elif img_matches:
+                        for idx, img_u in enumerate(img_matches):
+                            ext = get_file_extension(img_u)
+                            media_list.append(MediaItem(
+                                media_index=idx,
+                                media_type="photo",
+                                media_url=img_u,
+                                local_path=f"media/{post_id_clean}_{idx}.{ext}"
+                            ))
+                        post_type = "carousel" if len(media_list) > 1 else "photo"
+
+                    # Extract clean caption text
+                    text_content = re.sub(r'<[^>]+>', ' ', clean_content).strip()
+                    text_content = re.sub(r'submitted by.*', '', text_content, flags=re.IGNORECASE).strip()
+                    full_caption = f"{title}\n\n{text_content}".strip() if text_content else title
+
+                    hashtags = re.findall(r'#(\w+)', full_caption)
+                    mentions = re.findall(r'u/(\w+)', full_caption)
+
+                    return Post(
+                        post_id=post_id_clean,
+                        post_url=f"https://www.reddit.com/r/{sub_name}/comments/{post_id_clean}/",
+                        post_type=post_type,
+                        caption=full_caption,
+                        posted_at=posted_at,
+                        engagement=Engagement(like_count=0, comment_count=0, share_count=0),
+                        media=media_list,
+                        hashtags=hashtags,
+                        mentions=mentions,
+                        comments=[]
+                    )
+        except Exception as e_rss:
+            self.logger.debug(f"RSS fallback for post {post_id_clean} note: {e_rss}")
+        return None

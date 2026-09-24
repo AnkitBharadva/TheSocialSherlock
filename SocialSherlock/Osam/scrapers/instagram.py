@@ -307,10 +307,30 @@ class InstagramScraper(BaseScraper):
                     n_match = re.search(r'from\s+(.*?)\s+\(@', meta_desc)
                     if n_match: full_name = n_match.group(1)
 
+                resolved_uid = "0"
+                try:
+                    js_resolve = """
+                    (uname) => {
+                        const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                        if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                        const html = document.documentElement.innerHTML;
+                        const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                                  html.match(/"owner":{"id":"(\\d+)"/i) ||
+                                  html.match(/"user_id":"(\\d+)"/i) ||
+                                  html.match(/"profilePage_(\\d+)"/i) ||
+                                  html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                        if (m && m[1]) return m[1];
+                        return "0";
+                    }
+                    """
+                    resolved_uid = str(safe_evaluate(page, js_resolve, username) or "0")
+                except Exception:
+                    pass
+
                 user_data = {
                     "username": username,
                     "full_name": full_name,
-                    "id": "0",
+                    "id": resolved_uid,
                     "profile_pic_url_hd": meta_img,
                     "is_verified": False,
                     "is_private": False,
@@ -2509,9 +2529,36 @@ class InstagramScraper(BaseScraper):
             return res_items
 
         self.logger.info(f"Scraping up to {max_followers} followers for @{username} (ID: {user_id})...")
+        
+        # Ensure user_id is numeric, otherwise resolve it in page context
+        if not user_id or not str(user_id).isdigit() or str(user_id) == "0":
+            try:
+                js_resolve = """
+                (uname) => {
+                    const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                    if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                    const html = document.documentElement.innerHTML;
+                    const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                              html.match(/"owner":{"id":"(\\d+)"/i) ||
+                              html.match(/"user_id":"(\\d+)"/i) ||
+                              html.match(/"profilePage_(\\d+)"/i) ||
+                              html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                    if (m && m[1]) return m[1];
+                    return "";
+                }
+                """
+                found_uid = page.evaluate(js_resolve, username)
+                if found_uid and str(found_uid).isdigit():
+                    user_id = str(found_uid)
+                    self.logger.info(f"Resolved numeric user_id for @{username}: {user_id}")
+            except Exception as re_err:
+                self.logger.debug(f"Could not resolve numeric user_id: {re_err}")
+
+        followers: List[UserNetworkItem] = []
         js_followers_script = """
         async (args) => {
             const { userId, maxUsers } = args;
+            if (!userId || userId === "0" || !/^\\d+$/.test(userId)) return [];
             let users = [];
             let maxId = "";
             let hasMore = true;
@@ -2540,23 +2587,106 @@ class InstagramScraper(BaseScraper):
             return users.slice(0, maxUsers);
         }
         """
-        followers: List[UserNetworkItem] = []
         try:
             raw_users = page.evaluate(js_followers_script, {"userId": str(user_id), "maxUsers": max_followers}) or []
-            self.logger.info(f"Retrieved {len(raw_users)} followers for @{username}")
-            for u in raw_users:
-                followers.append(UserNetworkItem(
-                    user_id=str(u.get("pk") or u.get("id")),
-                    username=u.get("username", ""),
-                    full_name=u.get("full_name"),
-                    profile_pic_url=u.get("profile_pic_url"),
-                    is_verified=bool(u.get("is_verified")),
-                    is_private=bool(u.get("is_private")),
-                    relationship_type="follower",
-                    scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                ))
+            if raw_users:
+                self.logger.info(f"Retrieved {len(raw_users)} followers via API for @{username}")
+                for u in raw_users:
+                    u_name = u.get("username") or ""
+                    full_name = u.get("full_name") or u_name
+                    if not u_name and full_name:
+                        u_name = full_name
+                    if u_name:
+                        followers.append(UserNetworkItem(
+                            user_id=str(u.get("pk") or u.get("id") or u_name),
+                            username=u_name,
+                            full_name=full_name,
+                            profile_pic_url=u.get("profile_pic_url"),
+                            is_verified=bool(u.get("is_verified")),
+                            is_private=bool(u.get("is_private")),
+                            relationship_type="follower",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
         except Exception as e:
-            self.logger.warning(f"Error scraping followers for @{username}: {e}")
+            self.logger.warning(f"Error scraping followers via API for @{username}: {e}")
+
+        # DOM modal fallback if API yielded no followers
+        if not followers:
+            self.logger.info(f"Friendships API returned 0 followers. Attempting DOM modal extraction for @{username}...")
+            try:
+                flw_link_sel = f'a[href*="/{username}/followers/"], a[href$="/followers/"], a[href*="followers"]'
+                link_loc = page.locator(flw_link_sel)
+                if link_loc.count() > 0:
+                    link_loc.first.click()
+                    page.wait_for_timeout(2500)
+                    
+                    js_dom_followers = """
+                    async (maxCount) => {
+                        const results = [];
+                        const dialog = document.querySelector('div[role="dialog"]');
+                        if (!dialog) return results;
+                        const scrollContainer = dialog.querySelector('div[style*="overflow"], div._aano, div.x1n2onr6') || dialog;
+                        
+                        let rounds = 0;
+                        while (results.length < maxCount && rounds < 10) {
+                            rounds++;
+                            const rows = dialog.querySelectorAll('a[role="link"][href^="/"]');
+                            rows.forEach(a => {
+                                if (results.length >= maxCount) return;
+                                const href = a.getAttribute('href') || "";
+                                const uname = href.replace(/^\\/+|\\/+$/g, '').split('/')[0].split('?')[0];
+                                if (!uname || ['explore', 'direct', 'reels', 'stories'].includes(uname.toLowerCase())) return;
+                                
+                                const card = a.closest('div.x1dm5hii') || a.parentElement?.parentElement;
+                                let fullName = "";
+                                if (card) {
+                                    const spans = Array.from(card.querySelectorAll('span'));
+                                    for (const s of spans) {
+                                        const t = s.textContent?.trim() || "";
+                                        if (t && t.toLowerCase() !== uname.toLowerCase() && !['Follow', 'Following', 'Remove'].includes(t)) {
+                                            fullName = t;
+                                            break;
+                                        }
+                                    }
+                                }
+                                const img = a.querySelector('img')?.getAttribute('src') || card?.querySelector('img')?.getAttribute('src') || "";
+                                const isVerified = Boolean(card?.querySelector('svg[aria-label*="Verified"]'));
+                                
+                                if (!results.some(r => r.username.toLowerCase() === uname.toLowerCase())) {
+                                    results.push({
+                                        username: uname,
+                                        fullName: fullName || uname,
+                                        pfp: img,
+                                        isVerified: isVerified
+                                    });
+                                }
+                            });
+                            if (results.length >= maxCount) break;
+                            scrollContainer.scrollBy(0, 1000);
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
+                        return results;
+                    }
+                    """
+                    dom_items = page.evaluate(js_dom_followers, max_followers) or []
+                    for di in dom_items:
+                        followers.append(UserNetworkItem(
+                            user_id=str(di.get("username")),
+                            username=str(di.get("username")),
+                            full_name=di.get("fullName") or di.get("username"),
+                            profile_pic_url=di.get("pfp"),
+                            is_verified=bool(di.get("isVerified")),
+                            relationship_type="follower",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+                    self.logger.info(f"DOM modal extracted {len(followers)} followers for @{username}")
+                    # Close dialog by clicking close button or pressing Escape
+                    try:
+                        page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+            except Exception as dome:
+                self.logger.debug(f"Instagram DOM followers modal extraction error: {dome}")
             
         return followers
 
@@ -2578,9 +2708,36 @@ class InstagramScraper(BaseScraper):
             return res_items
 
         self.logger.info(f"Scraping up to {max_following} following for @{username} (ID: {user_id})...")
+        
+        # Ensure user_id is numeric, otherwise resolve it in page context
+        if not user_id or not str(user_id).isdigit() or str(user_id) == "0":
+            try:
+                js_resolve = """
+                (uname) => {
+                    const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                    if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                    const html = document.documentElement.innerHTML;
+                    const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                              html.match(/"owner":{"id":"(\\d+)"/i) ||
+                              html.match(/"user_id":"(\\d+)"/i) ||
+                              html.match(/"profilePage_(\\d+)"/i) ||
+                              html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                    if (m && m[1]) return m[1];
+                    return "";
+                }
+                """
+                found_uid = page.evaluate(js_resolve, username)
+                if found_uid and str(found_uid).isdigit():
+                    user_id = str(found_uid)
+                    self.logger.info(f"Resolved numeric user_id for @{username}: {user_id}")
+            except Exception as re_err:
+                self.logger.debug(f"Could not resolve numeric user_id: {re_err}")
+
+        following: List[UserNetworkItem] = []
         js_following_script = """
         async (args) => {
             const { userId, maxUsers } = args;
+            if (!userId || userId === "0" || !/^\\d+$/.test(userId)) return [];
             let users = [];
             let maxId = "";
             let hasMore = true;
@@ -2609,23 +2766,105 @@ class InstagramScraper(BaseScraper):
             return users.slice(0, maxUsers);
         }
         """
-        following: List[UserNetworkItem] = []
         try:
             raw_users = page.evaluate(js_following_script, {"userId": str(user_id), "maxUsers": max_following}) or []
-            self.logger.info(f"Retrieved {len(raw_users)} following accounts for @{username}")
-            for u in raw_users:
-                following.append(UserNetworkItem(
-                    user_id=str(u.get("pk") or u.get("id")),
-                    username=u.get("username", ""),
-                    full_name=u.get("full_name"),
-                    profile_pic_url=u.get("profile_pic_url"),
-                    is_verified=bool(u.get("is_verified")),
-                    is_private=bool(u.get("is_private")),
-                    relationship_type="following",
-                    scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-                ))
+            if raw_users:
+                self.logger.info(f"Retrieved {len(raw_users)} following accounts via API for @{username}")
+                for u in raw_users:
+                    u_name = u.get("username") or ""
+                    full_name = u.get("full_name") or u_name
+                    if not u_name and full_name:
+                        u_name = full_name
+                    if u_name:
+                        following.append(UserNetworkItem(
+                            user_id=str(u.get("pk") or u.get("id") or u_name),
+                            username=u_name,
+                            full_name=full_name,
+                            profile_pic_url=u.get("profile_pic_url"),
+                            is_verified=bool(u.get("is_verified")),
+                            is_private=bool(u.get("is_private")),
+                            relationship_type="following",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
         except Exception as e:
-            self.logger.warning(f"Error scraping following accounts for @{username}: {e}")
+            self.logger.warning(f"Error scraping following accounts via API for @{username}: {e}")
+
+        # DOM modal fallback if API yielded no following
+        if not following:
+            self.logger.info(f"Friendships API returned 0 following. Attempting DOM modal extraction for @{username}...")
+            try:
+                flg_link_sel = f'a[href*="/{username}/following/"], a[href$="/following/"], a[href*="following"]'
+                link_loc = page.locator(flg_link_sel)
+                if link_loc.count() > 0:
+                    link_loc.first.click()
+                    page.wait_for_timeout(2500)
+                    
+                    js_dom_following = """
+                    async (maxCount) => {
+                        const results = [];
+                        const dialog = document.querySelector('div[role="dialog"]');
+                        if (!dialog) return results;
+                        const scrollContainer = dialog.querySelector('div[style*="overflow"], div._aano, div.x1n2onr6') || dialog;
+                        
+                        let rounds = 0;
+                        while (results.length < maxCount && rounds < 10) {
+                            rounds++;
+                            const rows = dialog.querySelectorAll('a[role="link"][href^="/"]');
+                            rows.forEach(a => {
+                                if (results.length >= maxCount) return;
+                                const href = a.getAttribute('href') || "";
+                                const uname = href.replace(/^\\/+|\\/+$/g, '').split('/')[0].split('?')[0];
+                                if (!uname || ['explore', 'direct', 'reels', 'stories'].includes(uname.toLowerCase())) return;
+                                
+                                const card = a.closest('div.x1dm5hii') || a.parentElement?.parentElement;
+                                let fullName = "";
+                                if (card) {
+                                    const spans = Array.from(card.querySelectorAll('span'));
+                                    for (const s of spans) {
+                                        const t = s.textContent?.trim() || "";
+                                        if (t && t.toLowerCase() !== uname.toLowerCase() && !['Follow', 'Following', 'Remove'].includes(t)) {
+                                            fullName = t;
+                                            break;
+                                        }
+                                    }
+                                }
+                                const img = a.querySelector('img')?.getAttribute('src') || card?.querySelector('img')?.getAttribute('src') || "";
+                                const isVerified = Boolean(card?.querySelector('svg[aria-label*="Verified"]'));
+                                
+                                if (!results.some(r => r.username.toLowerCase() === uname.toLowerCase())) {
+                                    results.push({
+                                        username: uname,
+                                        fullName: fullName || uname,
+                                        pfp: img,
+                                        isVerified: isVerified
+                                    });
+                                }
+                            });
+                            if (results.length >= maxCount) break;
+                            scrollContainer.scrollBy(0, 1000);
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
+                        return results;
+                    }
+                    """
+                    dom_items = page.evaluate(js_dom_following, max_following) or []
+                    for di in dom_items:
+                        following.append(UserNetworkItem(
+                            user_id=str(di.get("username")),
+                            username=str(di.get("username")),
+                            full_name=di.get("fullName") or di.get("username"),
+                            profile_pic_url=di.get("pfp"),
+                            is_verified=bool(di.get("isVerified")),
+                            relationship_type="following",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+                    self.logger.info(f"DOM modal extracted {len(following)} following accounts for @{username}")
+                    try:
+                        page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+            except Exception as dome:
+                self.logger.debug(f"Instagram DOM following modal extraction error: {dome}")
             
         return following
 

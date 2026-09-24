@@ -42,9 +42,15 @@ import {
   Globe,
   CornerDownRight,
   TrendingUp,
+  X,
+  CheckCircle,
+  Calendar,
+  Smile,
 } from 'lucide-react';
 import { api } from '../api';
 import CytoscapeGraph from './CytoscapeGraph';
+import EmotionTimelineChart from './EmotionTimelineChart';
+import DemographicsView from './DemographicsView';
 
 const getPlatformProfileUrl = (platform, handle) => {
   const clean = (handle || '').replace(/^[@u/]+/, '');
@@ -59,18 +65,60 @@ const getPlatformProfileUrl = (platform, handle) => {
 };
 
 const getPostDirectUrl = (post) => {
-  if (post.post_url && post.post_url.startsWith('http')) return post.post_url;
+  if (!post) return '#';
   const p = (post.platform || '').toLowerCase();
-  const id = post.post_id || '';
+  const rawUrl = post.post_url || '';
+  const cleanHandle = (post.author_handle || '').replace(/^[@u/]+/, '').trim();
+  const id = String(post.post_id || '').trim();
+
+  // Direct platform URL takes precedence if not a search/news aggregator link
+  if (rawUrl && rawUrl.startsWith('http') && !rawUrl.includes('news.google.com')) {
+    return rawUrl;
+  }
+
   if (p === 'reddit') {
-    if (id.startsWith('/r/') || id.startsWith('r/')) return `https://reddit.com/${id.replace(/^\//, '')}`;
-    return `https://reddit.com/comments/${id}`;
+    if (rawUrl && rawUrl.includes('reddit.com')) return rawUrl;
+    if (id.startsWith('/r/') || id.startsWith('r/')) return `https://www.reddit.com/${id.replace(/^\//, '')}`;
+    if (id && !id.startsWith('rd_')) return `https://www.reddit.com/comments/${id}`;
+    if (cleanHandle) return `https://www.reddit.com/user/${cleanHandle}`;
+    return 'https://www.reddit.com';
   }
+
   if (p === 'x' || p === 'twitter') {
-    const cleanHandle = (post.author_handle || '').replace(/^@/, '');
-    return `https://x.com/${cleanHandle || 'i'}/status/${id}`;
+    if (rawUrl && (rawUrl.includes('x.com') || rawUrl.includes('twitter.com'))) return rawUrl;
+    if (id && !id.startsWith('x_') && /^\d+$/.test(id)) {
+      return `https://x.com/${cleanHandle || 'i'}/status/${id}`;
+    }
+    if (cleanHandle && cleanHandle !== 'x_analyst') {
+      return `https://x.com/${cleanHandle}`;
+    }
+    return `https://x.com/search?q=${encodeURIComponent(cleanSnippet(post.content_text || '').slice(0, 50))}`;
   }
-  if (p === 'instagram') return `https://instagram.com/p/${id}`;
+
+  if (p === 'instagram') {
+    if (rawUrl && (rawUrl.includes('instagram.com/p/') || rawUrl.includes('instagram.com/reel/'))) return rawUrl;
+    if (id && !id.startsWith('ig_prof_') && !id.startsWith('ig_')) {
+      return `https://www.instagram.com/p/${id}/`;
+    }
+    if (cleanHandle) {
+      return `https://www.instagram.com/${cleanHandle}/`;
+    }
+    return 'https://www.instagram.com';
+  }
+
+  if (p === 'youtube') {
+    if (rawUrl && rawUrl.includes('youtube.com')) return rawUrl;
+    if (cleanHandle) return `https://www.youtube.com/@${cleanHandle}`;
+    return 'https://www.youtube.com';
+  }
+
+  if (p === 'facebook') {
+    if (rawUrl && rawUrl.includes('facebook.com')) return rawUrl;
+    if (cleanHandle) return `https://www.facebook.com/${cleanHandle}`;
+    return 'https://www.facebook.com';
+  }
+
+  if (rawUrl && rawUrl.startsWith('http')) return rawUrl;
   return '#';
 };
 
@@ -88,7 +136,7 @@ const cleanSnippet = (text) => {
 };
 
 export default function InvestigationVaultView() {
-  const [query, setQuery] = useState('ISRO Gaganyaan mission astronaut training update');
+  const [query, setQuery] = useState('');
   const [forceRefresh, setForceRefresh] = useState(false);
   const [loading, setLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('brief');
@@ -101,6 +149,102 @@ export default function InvestigationVaultView() {
   const [copiedUrl, setCopiedUrl] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [socialPlatformFilter, setSocialPlatformFilter] = useState('ALL');
+  
+  // Osam ScrapeFleet Modal State
+  const [showOsamModal, setShowOsamModal] = useState(false);
+  const [osamPlatform, setOsamPlatform] = useState('instagram');
+  const [osamTarget, setOsamTarget] = useState('');
+  const [osamMaxPosts, setOsamMaxPosts] = useState(20);
+  const [osamMaxComments, setOsamMaxComments] = useState(10);
+  const [osamYearFilter, setOsamYearFilter] = useState('');
+  const [osamMonthFilter, setOsamMonthFilter] = useState('');
+  const [osamDownloadMedia, setOsamDownloadMedia] = useState(true);
+  const [osamPacing, setOsamPacing] = useState('balanced');
+  const [osamConcurrency, setOsamConcurrency] = useState(2);
+  const [osamSourcePost, setOsamSourcePost] = useState(null);
+  const [osamLoading, setOsamLoading] = useState(false);
+  const [osamResult, setOsamResult] = useState(null);
+  const [osamError, setOsamError] = useState(null);
+
+  // Analytics Framework State (Components B & C)
+  const [emotionData, setEmotionData] = useState(null);
+  const [emotionLoading, setEmotionLoading] = useState(false);
+  const [demographicsData, setDemographicsData] = useState(null);
+  const [demographicsLoading, setDemographicsLoading] = useState(false);
+
+  const openOsamForPost = (post) => {
+    if (!post) return;
+    const rawHandle = post.author_handle || '';
+    const clean = rawHandle.replace(/^[@u/]+/, '').trim();
+    const fallbackTarget = (inv.raw_query || query || '').replace(/^[@u/]+/, '').trim();
+    setOsamTarget(clean || fallbackTarget);
+    
+    const p = (post.platform || 'instagram').toLowerCase();
+    const mappedPlatform = p === 'twitter' ? 'x' : ['instagram', 'x', 'reddit', 'facebook', 'telegram'].includes(p) ? p : 'instagram';
+    setOsamPlatform(mappedPlatform);
+
+    // If post indicates high comment volume, pre-set comments parameter
+    const commCount = post.current_metrics?.comments || (post.comments || []).length || 10;
+    if (commCount > 10) {
+      setOsamMaxComments(Math.min(100, Math.max(15, commCount)));
+    }
+
+    setOsamSourcePost({
+      id: post.id || post.post_id,
+      handle: post.author_handle || clean || fallbackTarget,
+      platform: post.platform || mappedPlatform,
+      snippet: cleanSnippet(post.content_text || ''),
+      url: getPostDirectUrl(post),
+      comments_count: commCount,
+    });
+
+    if (post.posted_at) {
+      try {
+        const dt = new Date(post.posted_at);
+        if (!isNaN(dt.getFullYear())) {
+          setOsamYearFilter(String(dt.getFullYear()));
+        }
+      } catch (e) {}
+    }
+
+    setOsamResult(null);
+    setOsamError(null);
+    setShowOsamModal(true);
+  };
+
+  const handleLaunchOsamScrape = async (e) => {
+    if (e) e.preventDefault();
+    if (!osamTarget.trim()) return;
+    setOsamLoading(true);
+    setOsamError(null);
+    setOsamResult(null);
+
+    try {
+      const payload = {
+        investigation_id: missionData?.investigation?.id || undefined,
+        platform: osamPlatform,
+        target: osamTarget.trim(),
+        max_posts: parseInt(osamMaxPosts, 10) || 20,
+        max_comments: parseInt(osamMaxComments, 10) || 10,
+        download_media: osamDownloadMedia,
+        pacing: osamPacing || 'balanced',
+        concurrency: parseInt(osamConcurrency, 10) || 2,
+      };
+      if (osamYearFilter) payload.year_filter = parseInt(osamYearFilter, 10);
+      if (osamMonthFilter) payload.month_filter = parseInt(osamMonthFilter, 10);
+
+      const res = await api.osamDeepScrape(payload);
+      if (res && res.success) {
+        setOsamResult(res);
+      } else {
+        setOsamError(res?.error || 'Scraping mission finished with no results');
+      }
+    } catch (err) {
+      setOsamError(err.message || 'Failed to complete Osam scraping mission');
+    } finally {
+      setOsamLoading(false);
+    }
+  };
 
   // Animated sliding tab indicator state & refs
   const [indicatorStyle, setIndicatorStyle] = useState({ left: 0, width: 0, opacity: 0 });
@@ -143,16 +287,13 @@ export default function InvestigationVaultView() {
     };
   }, [activeTab]);
 
-  // Fetch initial demo query on mount
-  useEffect(() => {
-    handleSearch('ISRO Gaganyaan mission astronaut training update', false);
-  }, []);
-
   const handleSearch = async (searchQuery = query, bypassCache = forceRefresh) => {
     if (!searchQuery.trim()) return;
     setLoading(true);
     setError(null);
     setSelectedNode(null);
+    setEmotionData(null);
+    setDemographicsData(null);
 
     try {
       const resp = await api.investigate(searchQuery.trim(), bypassCache);
@@ -191,6 +332,39 @@ export default function InvestigationVaultView() {
       }
     }, 2000);
   };
+
+  // Fetch or initialize Emotion Timeline & Demographics data
+  useEffect(() => {
+    const invId = missionData?.investigation?.id;
+    if (!invId) return;
+
+    if (activeTab === 'emotions' && !emotionData) {
+      if (missionData?.emotion_timeline && missionData.emotion_timeline.length > 0) {
+        setEmotionData({
+          timeline: missionData.emotion_timeline,
+          total_analyzed: (missionData.comments || []).length || (missionData.social_posts || []).length,
+        });
+      } else {
+        setEmotionLoading(true);
+        api.getEmotionTimeline(invId)
+          .then((res) => setEmotionData(res))
+          .catch((err) => console.warn('Failed to load emotion timeline:', err))
+          .finally(() => setEmotionLoading(false));
+      }
+    }
+
+    if (activeTab === 'demographics' && !demographicsData) {
+      if (missionData?.demographic_summary && Object.keys(missionData.demographic_summary).length > 0) {
+        setDemographicsData(missionData.demographic_summary);
+      } else {
+        setDemographicsLoading(true);
+        api.getDemographics(invId)
+          .then((res) => setDemographicsData(res))
+          .catch((err) => console.warn('Failed to load demographics:', err))
+          .finally(() => setDemographicsLoading(false));
+      }
+    }
+  }, [activeTab, missionData]);
 
   const toggleComments = (postId) => {
     setExpandedComments((prev) => ({
@@ -236,6 +410,8 @@ export default function InvestigationVaultView() {
     { id: 'topics', label: 'Topic Clusters', icon: Tag, count: thematicClusters.length },
     { id: 'dorks', label: 'Dorks & Artifacts', icon: Terminal, count: dorkList.length },
     { id: 'temporal', label: 'Timeline & Velocity', icon: Activity, count: null },
+    { id: 'emotions', label: 'Emotion Timeline', icon: Activity, count: null },
+    { id: 'demographics', label: 'Audience Demographics', icon: Users, count: null },
     { id: 'graph', label: 'Knowledge Graph', icon: Layers, count: null },
     { id: 'news', label: 'News Wire', icon: ExternalLink, count: newsList.length },
     { id: 'social', label: 'Social Feed', icon: Users, count: socialList.length },
@@ -433,25 +609,58 @@ export default function InvestigationVaultView() {
           </div>
         </div>
 
-        {/* Telemetry Hardware Badges */}
-        <div className="hardware-pill-group">
-          <div className="hardware-pill">
-            <Database size={13} color="#44f343" />
-            <span className="pill-label">Database:</span>
-            <span className="pill-val green">PostgreSQL 16</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+          {/* Telemetry Hardware Badges */}
+          <div className="hardware-pill-group">
+            <div className="hardware-pill">
+              <Database size={13} color="#44f343" />
+              <span className="pill-label">Database:</span>
+              <span className="pill-val green">PostgreSQL 16</span>
+            </div>
+
+            <div className="hardware-pill">
+              <Radio size={13} color="#1f6cc6" />
+              <span className="pill-label">Network:</span>
+              <span className="pill-val cyan">WARP Egress</span>
+            </div>
+
+            <div className="hardware-pill">
+              <Cpu size={13} color="#b0d1c6" />
+              <span className="pill-label">Inference:</span>
+              <span className="pill-val purple">Qwen 3.5</span>
+            </div>
           </div>
 
-          <div className="hardware-pill">
-            <Radio size={13} color="#1f6cc6" />
-            <span className="pill-label">Network:</span>
-            <span className="pill-val cyan">WARP Egress</span>
-          </div>
-
-          <div className="hardware-pill">
-            <Cpu size={13} color="#b0d1c6" />
-            <span className="pill-label">Inference:</span>
-            <span className="pill-val purple">Qwen 3.5</span>
-          </div>
+          {/* Quick Launch Osam Button in Header */}
+          <button
+            type="button"
+            className="cockpit-osam-quick-btn"
+            onClick={() => {
+              setOsamResult(null);
+              setOsamError(null);
+              setShowOsamModal(true);
+            }}
+            title="Launch Osam ScrapeFleet on a specific social media account"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '6px 14px',
+              borderRadius: '6px',
+              fontSize: '11.5px',
+              fontFamily: 'var(--font-mono)',
+              fontWeight: 700,
+              background: 'rgba(245, 158, 11, 0.15)',
+              border: '1px solid rgba(245, 158, 11, 0.5)',
+              color: '#fbbf24',
+              cursor: 'pointer',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 0 10px rgba(245, 158, 11, 0.15)',
+            }}
+          >
+            <Zap size={13} color="#fbbf24" />
+            <span>Launch Osam Scrape</span>
+          </button>
         </div>
       </div>
 
@@ -494,6 +703,35 @@ export default function InvestigationVaultView() {
           >
             {loading ? <RefreshCw size={14} className="spin" /> : <Zap size={14} />}
             <span>{loading ? 'Analyzing...' : 'Dispatch Mission'}</span>
+          </button>
+
+          <button
+            type="button"
+            className="cockpit-osam-btn"
+            onClick={() => {
+              setOsamResult(null);
+              setOsamError(null);
+              setShowOsamModal(true);
+            }}
+            title="Deep Scrape target profile via Osam ScrapeFleet"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '6px',
+              padding: '9px 15px',
+              borderRadius: '6px',
+              fontSize: '12px',
+              fontWeight: 700,
+              cursor: 'pointer',
+              background: 'linear-gradient(135deg, rgba(245, 158, 11, 0.2), rgba(217, 119, 6, 0.3))',
+              border: '1px solid rgba(245, 158, 11, 0.55)',
+              color: '#fbbf24',
+              whiteSpace: 'nowrap',
+              boxShadow: '0 0 12px rgba(245, 158, 11, 0.15)',
+            }}
+          >
+            <Zap size={14} color="#fbbf24" />
+            <span>Deep Scrape (Osam)</span>
           </button>
         </form>
 
@@ -2253,8 +2491,13 @@ export default function InvestigationVaultView() {
           </div>
 
           {filteredSocialList.map((post) => {
-            const isCommentsOpen = expandedComments[post.post_id];
-            const pcomments = post.comments || [];
+            const postIdKey = post.post_id || post.id;
+            const pcomments = (post.comments && post.comments.length > 0)
+              ? post.comments
+              : commentList.filter((c) => String(c.post_id) === String(post.id) || String(c.post_id) === String(post.post_id));
+            const isCommentsOpen = Boolean(expandedComments[postIdKey] || expandedComments[post.id] || expandedComments[post.post_id]);
+            const commentsMetric = post.current_metrics?.comments || 0;
+            const totalCommentCount = pcomments.length || commentsMetric;
             const profileUrl = getPlatformProfileUrl(post.platform, post.author_handle);
             const directPostUrl = getPostDirectUrl(post);
 
@@ -2318,22 +2561,47 @@ export default function InvestigationVaultView() {
                     <span style={{ color: '#b0d1c6', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.05)', padding: '4px 8px', borderRadius: '4px' }}>
                       <ThumbsUp size={12} /> {post.current_metrics?.upvotes || 0}
                     </span>
-                    <span style={{ color: '#b0d1c6', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.05)', padding: '4px 8px', borderRadius: '4px' }}>
-                      <MessageSquare size={12} /> {post.current_metrics?.comments || 0}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (pcomments.length > 0) {
+                          toggleComments(postIdKey);
+                        } else {
+                          openOsamForPost(post);
+                        }
+                      }}
+                      style={{
+                        color: '#b0d1c6',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '4px',
+                        backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                        border: '1px solid rgba(255, 255, 255, 0.1)',
+                        padding: '4px 8px',
+                        borderRadius: '4px',
+                        cursor: 'pointer',
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono)',
+                      }}
+                      title={pcomments.length > 0 ? 'Toggle comments view' : 'Scrape comments with Osam'}
+                    >
+                      <MessageSquare size={12} /> {totalCommentCount}
+                    </button>
 
                     {/* Direct Post Verification Link */}
-                    {directPostUrl !== '#' && (
+                    {directPostUrl && directPostUrl !== '#' && (
                       <a
                         href={directPostUrl}
                         target="_blank"
                         rel="noreferrer"
+                        onClick={(e) => e.stopPropagation()}
                         style={{
-                          backgroundColor: 'rgba(31, 108, 198, 0.12)',
-                          border: '1px solid rgba(31, 108, 198, 0.35)',
+                          backgroundColor: 'rgba(31, 108, 198, 0.15)',
+                          border: '1px solid rgba(31, 108, 198, 0.45)',
                           padding: '5px 10px',
                           borderRadius: '5px',
-                          color: '#1f6cc6',
+                          color: '#38bdf8',
                           fontSize: '11px',
                           fontFamily: 'var(--font-mono)',
                           display: 'inline-flex',
@@ -2341,12 +2609,42 @@ export default function InvestigationVaultView() {
                           gap: '4px',
                           textDecoration: 'none',
                           fontWeight: 700,
+                          cursor: 'pointer',
                         }}
-                        title="Open direct post in new tab"
+                        title={`Open direct verification link: ${directPostUrl}`}
                       >
                         OPEN POST <ExternalLink size={11} />
                       </a>
                     )}
+
+                    {/* Deep Scrape via Osam Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openOsamForPost(post);
+                      }}
+                      style={{
+                        backgroundColor: 'rgba(245, 158, 11, 0.18)',
+                        border: '1px solid rgba(245, 158, 11, 0.6)',
+                        padding: '5px 11px',
+                        borderRadius: '5px',
+                        color: '#fbbf24',
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        transition: 'all 0.15s ease',
+                        boxShadow: '0 0 10px rgba(245, 158, 11, 0.15)',
+                      }}
+                      title={`Deeply scrape @${post.author_handle} timeline, comments, and media using Osam ScrapeFleet`}
+                    >
+                      <Zap size={11} color="#fbbf24" />
+                      <span>DEEP SCRAPE (OSAM)</span>
+                    </button>
                   </div>
                 </div>
 
@@ -2379,9 +2677,13 @@ export default function InvestigationVaultView() {
                     </span>
                   </div>
 
-                  {pcomments.length > 0 && (
+                  {pcomments.length > 0 ? (
                     <button
-                      onClick={() => toggleComments(post.post_id)}
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        toggleComments(postIdKey);
+                      }}
                       style={{
                         background: 'none',
                         border: 'none',
@@ -2398,7 +2700,31 @@ export default function InvestigationVaultView() {
                       {isCommentsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       {isCommentsOpen ? 'COLLAPSE COMMENTS' : `VIEW COMMENTS (${pcomments.length})`}
                     </button>
-                  )}
+                  ) : (totalCommentCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openOsamForPost(post);
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        color: '#fbbf24',
+                        cursor: 'pointer',
+                        display: 'flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        fontSize: '11px',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                      }}
+                      title="Ingest and scrape full comment thread using Osam"
+                    >
+                      <Zap size={12} color="#fbbf24" />
+                      <span>FETCH {totalCommentCount} COMMENTS (OSAM)</span>
+                    </button>
+                  ) : null)}
                 </div>
 
                 {/* Expanded Comment Thread */}
@@ -2415,13 +2741,13 @@ export default function InvestigationVaultView() {
                   >
                     {pcomments.map((c, idx) => (
                       <div
-                        key={idx}
+                        key={c.id || idx}
                         style={{
                           backgroundColor: '#07090e',
                           border: '1px solid #444444',
                           borderRadius: '7px',
                           padding: '12px 16px',
-                          fontSize: '12px',
+                          fontSize: '12.5px',
                         }}
                       >
                         <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '6px' }}>
@@ -2479,7 +2805,476 @@ export default function InvestigationVaultView() {
           })}
         </div>
         )}
+
+      {/* 5. EMOTION TIMELINE Tab */}
+      {activeTab === 'emotions' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* Header Banner */}
+          <div className="hud-panel-banner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <div className="hud-banner-icon">
+                <Smile size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                  MULTI-DIMENSIONAL EMOTION FLUCTUATION TIMELINE
+                </h3>
+                <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#64748b', fontFamily: 'var(--font-mono)' }}>
+                  Temporal fluctuations across 5 sentiment vectors: Sarcasm, Anxiety, Excitement, Supportive, and Against
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+              <span
+                style={{
+                  backgroundColor: 'rgba(168, 85, 247, 0.15)',
+                  border: '1px solid rgba(168, 85, 247, 0.4)',
+                  color: '#c084fc',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                }}
+              >
+                5-VECTOR EMOTION ENGINE
+              </span>
+              <span
+                style={{
+                  backgroundColor: 'rgba(68, 243, 67, 0.15)',
+                  border: '1px solid rgba(68, 243, 67, 0.4)',
+                  color: '#44f343',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                }}
+              >
+                TEMPORAL AGGREGATION
+              </span>
+            </div>
+          </div>
+
+          <EmotionTimelineChart
+            timeline={emotionData?.timeline || inv.emotion_timeline || dossier.emotion_timeline || []}
+            totalDatapoints={emotionData?.total_analyzed || commentList.length || socialList.length}
+          />
+        </div>
+      )}
+
+      {/* 6. AUDIENCE DEMOGRAPHICS Tab */}
+      {activeTab === 'demographics' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {/* Header Banner */}
+          <div className="hud-panel-banner">
+            <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
+              <div className="hud-banner-icon">
+                <Users size={22} />
+              </div>
+              <div>
+                <h3 style={{ margin: 0, fontSize: '15px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: '#fff' }}>
+                  AUTOMATED AUDIENCE DEMOGRAPHIC PROFILING
+                </h3>
+                <p style={{ margin: '4px 0 0 0', fontSize: '11px', color: '#64748b', fontFamily: 'var(--font-mono)' }}>
+                  Anonymized demographic inference: Age Brackets, Geographic Gazetteer, Language, and Professional Verticals
+                </p>
+              </div>
+            </div>
+
+            <div style={{ display: 'flex', gap: '12px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+              <span
+                style={{
+                  backgroundColor: 'rgba(16, 185, 129, 0.15)',
+                  border: '1px solid rgba(16, 185, 129, 0.4)',
+                  color: '#34d399',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                }}
+              >
+                K-ANONYMITY ENFORCED (N ≥ 5)
+              </span>
+              <span
+                style={{
+                  backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                  border: '1px solid rgba(56, 189, 248, 0.4)',
+                  color: '#38bdf8',
+                  padding: '5px 12px',
+                  borderRadius: '6px',
+                  fontWeight: 700,
+                }}
+              >
+                GAZETTEER RESOLVED
+              </span>
+            </div>
+          </div>
+
+          <DemographicsView
+            demographics={demographicsData || inv.demographic_summary || dossier.demographic_summary || {}}
+            loading={demographicsLoading}
+          />
+        </div>
+      )}
       </div>
+
+      {/* ─── OSAM SCRAPEFLEET DEEP SCRAPE MODAL ───────────────────────── */}
+      {showOsamModal && (
+        <div
+          className="vault-modal-overlay modal-backdrop"
+          onClick={() => { if (!osamLoading) { setShowOsamModal(false); setOsamSourcePost(null); } }}
+          style={{
+            position: 'fixed',
+            inset: 0,
+            zIndex: 99999,
+            backgroundColor: 'rgba(5, 8, 15, 0.82)',
+            backdropFilter: 'blur(8px)',
+            WebkitBackdropFilter: 'blur(8px)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            padding: '24px',
+            overflowY: 'auto',
+          }}
+        >
+          <div
+            className="osam-modal-dialog"
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              maxHeight: '90vh',
+              display: 'flex',
+              flexDirection: 'column',
+              position: 'relative',
+              zIndex: 100000,
+            }}
+          >
+            <div className="modal-header">
+              <div>
+                <div className="osam-modal-badge">
+                  <Zap size={13} />
+                  <span>OSAM SCRAPEFLEET • POSTGRESQL INGESTION</span>
+                </div>
+                <h2 className="modal-title">
+                  {osamSourcePost ? `Deep Scrape Post & Author @${osamTarget}` : 'Deep Scrape Social Target'}
+                </h2>
+              </div>
+              <button
+                type="button"
+                className="modal-close-btn"
+                onClick={() => { if (!osamLoading) { setShowOsamModal(false); setOsamSourcePost(null); } }}
+                disabled={osamLoading}
+              >
+                <X size={18} />
+              </button>
+            </div>
+
+            <form
+              onSubmit={handleLaunchOsamScrape}
+              style={{ display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+            >
+              <div
+                className="modal-body"
+                style={{
+                  overflowY: 'auto',
+                  maxHeight: 'calc(90vh - 140px)',
+                  padding: '20px 24px',
+                }}
+              >
+                {/* Targeted Post Intercept Card */}
+                {osamSourcePost && (
+                  <div style={{
+                    backgroundColor: 'rgba(245, 158, 11, 0.08)',
+                    border: '1px solid rgba(245, 158, 11, 0.35)',
+                    borderRadius: '8px',
+                    padding: '10px 14px',
+                    marginBottom: '14px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '4px',
+                  }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: '#fbbf24', fontWeight: 800 }}>
+                        TARGETED POST INTERCEPT • {osamSourcePost.platform.toUpperCase()}
+                      </span>
+                      <span style={{ fontSize: '11px', color: '#b0d1c6', fontFamily: 'var(--font-mono)' }}>
+                        {osamSourcePost.handle}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '12px', color: '#cbd5e1', fontStyle: 'italic', lineHeight: '1.45', wordBreak: 'break-word' }}>
+                      "{osamSourcePost.snippet.slice(0, 160)}..."
+                    </div>
+                  </div>
+                )}
+
+                {/* Status / Feedback Banners */}
+                {osamLoading && (
+                  <div className="osam-status-box loading">
+                    <RefreshCw size={18} className="spin" />
+                    <div>
+                      <div style={{ fontWeight: 700 }}>Deploying Osam Browser Agents...</div>
+                      <div style={{ fontSize: '11.5px', opacity: 0.85 }}>
+                        Acquiring exclusive cookie lease for {osamPlatform.toUpperCase()} target @{osamTarget}. Pacing mode: <strong>{osamPacing.toUpperCase()}</strong>. Bypassing bot protections and persisting timeline directly to PostgreSQL.
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {osamResult && (
+                  <div className="osam-status-box success">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                      <CheckCircle size={16} />
+                      <span style={{ fontWeight: 800 }}>Vault Ingestion Successful!</span>
+                    </div>
+                    <div style={{ fontSize: '12px' }}>
+                      Successfully scraped and saved <strong>{osamResult.posts_ingested}</strong> posts and <strong>{osamResult.comments_ingested}</strong> comments directly into the PostgreSQL vault for <strong>@{osamResult.target}</strong> ({osamResult.platform.toUpperCase()}).
+                    </div>
+                    <div style={{ display: 'flex', gap: '8px', marginTop: '10px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => {
+                          setShowOsamModal(false);
+                          setOsamSourcePost(null);
+                          handleSearch(query || osamResult.target, false);
+                        }}
+                        style={{ fontSize: '11.5px', padding: '5px 12px', display: 'inline-flex', alignItems: 'center', gap: '6px' }}
+                      >
+                        <RefreshCw size={12} />
+                        <span>🔄 Refresh Social Feed with Ingested Intel</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {osamError && (
+                  <div className="osam-status-box error">
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
+                      <AlertTriangle size={16} />
+                      <span style={{ fontWeight: 800 }}>Scraping Alert</span>
+                    </div>
+                    <div style={{ fontSize: '12px' }}>{osamError}</div>
+                  </div>
+                )}
+
+                {/* Target Platform & Handle */}
+                <div className="osam-grid-2col">
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Globe size={12} />
+                      <span>Target Platform</span>
+                    </label>
+                    <select
+                      className="osam-select"
+                      value={osamPlatform}
+                      onChange={(e) => setOsamPlatform(e.target.value)}
+                      disabled={osamLoading}
+                    >
+                      <option value="instagram">Instagram</option>
+                      <option value="x">X (Twitter)</option>
+                      <option value="reddit">Reddit</option>
+                      <option value="facebook">Facebook</option>
+                      <option value="telegram">Telegram</option>
+                    </select>
+                  </div>
+
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Users size={12} />
+                      <span>Username / Channel Handle</span>
+                    </label>
+                    <input
+                      type="text"
+                      className="osam-input"
+                      placeholder="e.g. narendramodi"
+                      value={osamTarget}
+                      onChange={(e) => setOsamTarget(e.target.value)}
+                      required
+                      disabled={osamLoading}
+                    />
+                  </div>
+                </div>
+
+                {/* Post Volume Selection */}
+                <div className="osam-form-group">
+                  <label className="osam-label">
+                    <Layers size={12} />
+                    <span>Post Depth Volume (Default 15-20 minimum)</span>
+                  </label>
+                  <input
+                    type="number"
+                    className="osam-input"
+                    min="1"
+                    max="500"
+                    value={osamMaxPosts}
+                    onChange={(e) => setOsamMaxPosts(e.target.value)}
+                    disabled={osamLoading}
+                  />
+                  <div className="osam-chips-row">
+                    {[15, 20, 50, 100, 200].map((count) => (
+                      <button
+                        type="button"
+                        key={count}
+                        className={`osam-chip ${Number(osamMaxPosts) === count ? 'active' : ''}`}
+                        onClick={() => setOsamMaxPosts(count)}
+                        disabled={osamLoading}
+                      >
+                        {count} Posts
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Anti-Detection Pacing & Concurrency (Configurable) */}
+                <div className="osam-grid-2col">
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Zap size={12} />
+                      <span>Anti-Detection Request Pacing</span>
+                    </label>
+                    <select
+                      className="osam-select"
+                      value={osamPacing}
+                      onChange={(e) => setOsamPacing(e.target.value)}
+                      disabled={osamLoading}
+                    >
+                      <option value="balanced">Balanced (Recommended • 3-6s jitter)</option>
+                      <option value="stealth">Stealth (Slowest • Maximum Anti-Bot Evasion)</option>
+                      <option value="turbo">Turbo (Fastest • Low Latency)</option>
+                    </select>
+                  </div>
+
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Cpu size={12} />
+                      <span>Parallel Scraping Workers</span>
+                    </label>
+                    <select
+                      className="osam-select"
+                      value={osamConcurrency}
+                      onChange={(e) => setOsamConcurrency(e.target.value)}
+                      disabled={osamLoading}
+                    >
+                      <option value="1">1 Worker (Strict Sequential)</option>
+                      <option value="2">2 Workers (Default Dual Fleet)</option>
+                      <option value="3">3 Workers (High Concurrency)</option>
+                      <option value="5">5 Workers (Maximum Throughput)</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Date / Year / Month Filtering */}
+                <div className="osam-grid-2col">
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Calendar size={12} />
+                      <span>Year Filter</span>
+                    </label>
+                    <select
+                      className="osam-select"
+                      value={osamYearFilter}
+                      onChange={(e) => setOsamYearFilter(e.target.value)}
+                      disabled={osamLoading}
+                    >
+                      <option value="">All Years (Full Timeline)</option>
+                      <option value="2026">2026</option>
+                      <option value="2025">2025</option>
+                      <option value="2024">2024</option>
+                      <option value="2023">2023</option>
+                      <option value="2022">2022</option>
+                      <option value="2021">2021</option>
+                    </select>
+                  </div>
+
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <Clock size={12} />
+                      <span>Month Filter</span>
+                    </label>
+                    <select
+                      className="osam-select"
+                      value={osamMonthFilter}
+                      onChange={(e) => setOsamMonthFilter(e.target.value)}
+                      disabled={osamLoading}
+                    >
+                      <option value="">All Months</option>
+                      <option value="1">01 - January</option>
+                      <option value="2">02 - February</option>
+                      <option value="3">03 - March</option>
+                      <option value="4">04 - April</option>
+                      <option value="5">05 - May</option>
+                      <option value="6">06 - June</option>
+                      <option value="7">07 - July</option>
+                      <option value="8">08 - August</option>
+                      <option value="9">09 - September</option>
+                      <option value="10">10 - October</option>
+                      <option value="11">11 - November</option>
+                      <option value="12">12 - December</option>
+                    </select>
+                  </div>
+                </div>
+
+                {/* Comments & Media Row */}
+                <div className="osam-grid-2col">
+                  <div className="osam-form-group">
+                    <label className="osam-label">
+                      <MessageSquare size={12} />
+                      <span>Max Comments per Post</span>
+                    </label>
+                    <input
+                      type="number"
+                      className="osam-input"
+                      min="0"
+                      max="100"
+                      value={osamMaxComments}
+                      onChange={(e) => setOsamMaxComments(e.target.value)}
+                      disabled={osamLoading}
+                    />
+                  </div>
+
+                  <div className="osam-form-group" style={{ display: 'flex', alignItems: 'flex-end' }}>
+                    <label className="osam-checkbox-row" style={{ width: '100%' }}>
+                      <input
+                        type="checkbox"
+                        checked={osamDownloadMedia}
+                        onChange={(e) => setOsamDownloadMedia(e.target.checked)}
+                        disabled={osamLoading}
+                      />
+                      <span style={{ fontSize: '12px', color: '#f8fafc' }}>
+                        Download Photos & Media Assets
+                      </span>
+                    </label>
+                  </div>
+                </div>
+              </div>
+
+              <div className="modal-footer">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => { setShowOsamModal(false); setOsamSourcePost(null); }}
+                  disabled={osamLoading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="osam-launch-btn"
+                  disabled={osamLoading || !osamTarget.trim()}
+                >
+                  {osamLoading ? (
+                    <>
+                      <RefreshCw size={14} className="spin" />
+                      <span>Scraping & Ingesting...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Zap size={14} />
+                      <span>{osamSourcePost ? 'Launch Deep Scrape for Post Author' : 'Launch Osam Scrape'}</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

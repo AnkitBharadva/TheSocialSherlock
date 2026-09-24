@@ -205,50 +205,96 @@ class RedditScraper(BaseScraper):
                     }
                 """)
 
-                # Fetch initial post list via in-page JSON API for high fidelity
+                # Fetch post list via in-page JSON API with cursor pagination (?after=...)
                 js_fetch_posts = """
-                async (sub) => {
-                    try {
-                        const res = await fetch(`/r/${sub}/new.json?limit=100`, {
-                            headers: { 'Accept': 'application/json' }
-                        });
-                        if (res.status === 200) {
-                            const data = await res.json();
-                            return { status: 200, data };
+                async (args) => {
+                    const sub = args.sub;
+                    const maxPosts = args.maxPosts || 100;
+                    let allIds = [];
+                    let after = null;
+                    let pages = 0;
+                    const maxPages = Math.min(30, Math.ceil(maxPosts / 25) + 3);
+
+                    while (allIds.length < maxPosts && pages < maxPages) {
+                        pages++;
+                        let url = `/r/${sub}/new.json?limit=100`;
+                        if (after) {
+                            url += `&after=${encodeURIComponent(after)}`;
                         }
-                        return { status: res.status };
-                    } catch (e) {
-                        return { status: 500, error: e.toString() };
+                        try {
+                            const res = await fetch(url, {
+                                headers: { 'Accept': 'application/json' }
+                            });
+                            if (res.status !== 200) break;
+                            const json = await res.json();
+                            const children = json?.data?.children || [];
+                            if (!children.length) break;
+
+                            for (const child of children) {
+                                const pData = child?.data;
+                                const pid = pData?.id;
+                                if (pid && !allIds.includes(pid)) {
+                                    allIds.push(pid);
+                                    if (allIds.length >= maxPosts) break;
+                                }
+                            }
+
+                            after = json?.data?.after;
+                            if (!after) break;
+
+                            // Gentle pacing between pagination pages
+                            await new Promise(r => setTimeout(r, 600));
+                        } catch (e) {
+                            break;
+                        }
                     }
+                    return { status: 200, ids: allIds };
                 }
                 """
-                api_res = safe_evaluate(page, js_fetch_posts, sub_name)
+                api_res = safe_evaluate(page, js_fetch_posts, {"sub": sub_name, "maxPosts": self.max_posts})
                 post_ids = []
 
-                if api_res.get("status") == 200:
-                    children = api_res.get("data", {}).get("data", {}).get("children", [])
-                    for child in children:
-                        p_data = child.get("data", {})
-                        p_id = p_data.get("id")
-                        if p_id and p_id not in post_ids:
-                            post_ids.append(p_id)
+                if isinstance(api_res, dict) and api_res.get("status") == 200 and api_res.get("ids"):
+                    post_ids = api_res["ids"]
 
                 # DOM fallback for post ID discovery if API returned empty
                 if not post_ids:
                     dom_ids = safe_evaluate(page, """
-                        () => {
+                        async (maxPosts) => {
                             const ids = [];
-                            const posts = document.querySelectorAll('shreddit-post, article, div[data-testid="post-container"]');
-                            for (const p of posts) {
-                                const idAttr = p.getAttribute('id') || p.getAttribute('data-fullname') || '';
-                                const cleanId = idAttr.replace(/^t3_/, '');
-                                if (cleanId && !ids.includes(cleanId)) {
-                                    ids.push(cleanId);
+                            let scrolls = 0;
+                            const maxScrolls = Math.min(50, Math.ceil(maxPosts / 5) + 5);
+                            let lastCount = 0;
+                            let sameCountRepeats = 0;
+
+                            while (ids.length < maxPosts && scrolls < maxScrolls) {
+                                scrolls++;
+                                const posts = document.querySelectorAll('shreddit-post, article, div[data-testid="post-container"]');
+                                for (const p of posts) {
+                                    const idAttr = p.getAttribute('id') || p.getAttribute('data-fullname') || '';
+                                    const cleanId = idAttr.replace(/^t3_/, '');
+                                    if (cleanId && !ids.includes(cleanId)) {
+                                        ids.push(cleanId);
+                                        if (ids.length >= maxPosts) break;
+                                    }
                                 }
+
+                                if (ids.length >= maxPosts) break;
+
+                                if (ids.length === lastCount) {
+                                    sameCountRepeats++;
+                                    if (sameCountRepeats >= 3) break;
+                                } else {
+                                    sameCountRepeats = 0;
+                                    lastCount = ids.length;
+                                }
+
+                                window.scrollBy(0, window.innerHeight * 2);
+                                await new Promise(r => setTimeout(r, 1000));
                             }
                             return ids;
                         }
-                    """)
+                    """, self.max_posts)
                     if dom_ids:
                         post_ids = dom_ids
 

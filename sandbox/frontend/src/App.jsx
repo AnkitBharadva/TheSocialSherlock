@@ -33,11 +33,13 @@ import {
   FiEyeOff,
   FiArrowUp,
   FiArrowDown,
-  FiFilter
+  FiFilter,
+  FiTrendingUp
 } from 'react-icons/fi';
 import { api, saveAuth, getUser, logout, isAuthenticated } from './api';
 import InvestigationVaultView from './components/InvestigationVaultView';
 import PostgresVaultExplorer from './components/PostgresVaultExplorer';
+import RealTimeTrendRadar from './components/RealTimeTrendRadar';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    TRINETRA — OSINT Intelligence Platform
@@ -1243,7 +1245,9 @@ function Sidebar({ collapsed, onToggle }) {
 
   const navItems = [
     { label: 'Intelligence Vault', path: '/', icon: <FiShield size={16} /> },
+    { label: 'Real-Time Trend Radar', path: '/trends', icon: <FiTrendingUp size={16} /> },
     { label: 'Postgres Vault Explorer', path: '/vault', icon: <FiDatabase size={16} /> },
+    { label: 'Osam ScrapeFleet GUI', externalUrl: 'http://localhost:8080', icon: <FiGlobe size={16} /> },
   ];
 
   if (user?.role === 'superuser') {
@@ -1292,15 +1296,29 @@ function Sidebar({ collapsed, onToggle }) {
       <nav className="sidebar-nav">
         {!collapsed && <div className="nav-section-label">Active Operations</div>}
         {navItems.map(item => (
-          <Link 
-            key={item.path} 
-            to={item.path}
-            className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
-            title={collapsed ? item.label : undefined}
-          >
-            <span className="nav-icon">{item.icon}</span> 
-            {!collapsed && <span>{item.label}</span>}
-          </Link>
+          item.externalUrl ? (
+            <a 
+              key={item.label} 
+              href={item.externalUrl}
+              target="_blank"
+              rel="noreferrer"
+              className="nav-link"
+              title={collapsed ? item.label : undefined}
+            >
+              <span className="nav-icon">{item.icon}</span> 
+              {!collapsed && <span>{item.label} ↗</span>}
+            </a>
+          ) : (
+            <Link 
+              key={item.path} 
+              to={item.path}
+              className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
+              title={collapsed ? item.label : undefined}
+            >
+              <span className="nav-icon">{item.icon}</span> 
+              {!collapsed && <span>{item.label}</span>}
+            </Link>
+          )
         ))}
       </nav>
 
@@ -1441,6 +1459,7 @@ export default function App() {
               <div className="main-content" style={{ padding: 0 }}>
                 <Routes>
                   <Route path="/" element={<InvestigationVaultView />} />
+                  <Route path="/trends" element={<RealTimeTrendRadar />} />
                   <Route path="/vault" element={<PostgresVaultExplorer />} />
                   <Route path="/database-vault" element={<PostgresVaultExplorer />} />
                   <Route path="/dashboard" element={<DashboardPage />} />

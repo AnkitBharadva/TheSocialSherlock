@@ -8,9 +8,26 @@ import logging
 from typing import List, Dict, Any, Optional
 from urllib.parse import urlparse
 import httpx
+from dataclasses import dataclass, field
 import threading
 
 logger = logging.getLogger("social_scraper.proxies")
+
+class CircuitBreakerState:
+    CLOSED = "closed"         # Healthy, actively serving traffic
+    OPEN = "open"             # Quarantined due to repeated errors
+    HALF_OPEN = "half_open"   # Testing recovery with single canary probe
+
+@dataclass
+class ProxyHealth:
+    proxy_id: str
+    failure_count: int = 0
+    consecutive_429s: int = 0
+    last_failure_time: float = 0.0
+    quarantined_until: float = 0.0
+    state: str = CircuitBreakerState.CLOSED
+    total_requests: int = 0
+    successful_requests: int = 0
 
 DATA_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data")
 PROXIES_FILE = os.path.join(DATA_DIR, "proxies.json")
@@ -80,6 +97,7 @@ class ProxyPool:
         self.storage_file = storage_file
         self._index = 0
         self._lock = threading.Lock()
+        self._health_tracker: Dict[str, ProxyHealth] = {}
         os.makedirs(os.path.dirname(self.storage_file), exist_ok=True)
         self.proxies: List[Dict[str, Any]] = self._load()
 
@@ -109,24 +127,33 @@ class ProxyPool:
             logger.error(f"Failed to save proxies to {self.storage_file}: {e}")
 
     def list_proxies(self) -> List[Dict[str, Any]]:
-        """Return a copy of the current proxy inventory with masked passwords.
-        
-        SECURITY: The raw 'url' field (which may contain cleartext credentials)
-        is stripped from the returned copy. Use 'id' to reference proxies and
-        resolve_proxy_url() to get the actual URL server-side only.
-        """
+        """Return a copy of the current proxy inventory with masked passwords and circuit breaker health."""
         safe_list = []
-        for p in self.proxies:
-            p_copy = p.copy()
-            # Mask credentials in URL for safety
-            url = p_copy.pop("url", "")  # Remove raw URL from response
-            if "@" in url:
-                parsed = urlparse(url)
-                masked_netloc = f"{parsed.username}:***@{parsed.hostname}:{parsed.port}"
-                p_copy["display_url"] = f"{parsed.scheme}://{masked_netloc}"
-            else:
-                p_copy["display_url"] = url
-            safe_list.append(p_copy)
+        now = time.time()
+        with self._lock:
+            for p in self.proxies:
+                p_copy = p.copy()
+                pid = p.get("id")
+                h = self._health_tracker.get(pid)
+                if h and h.state == CircuitBreakerState.OPEN and now >= h.quarantined_until:
+                    h.state = CircuitBreakerState.HALF_OPEN
+                
+                p_copy["circuit_state"] = h.state if h else CircuitBreakerState.CLOSED
+                p_copy["consecutive_failures"] = h.failure_count if h else 0
+                p_copy["quarantined_until"] = h.quarantined_until if h else 0.0
+                p_copy["quarantine_remaining_sec"] = max(0.0, round(h.quarantined_until - now, 1)) if (h and h.quarantined_until > now) else 0.0
+                p_copy["total_requests"] = h.total_requests if h else 0
+                p_copy["successful_requests"] = h.successful_requests if h else 0
+
+                # Mask credentials in URL for safety
+                url = p_copy.pop("url", "")
+                if "@" in url:
+                    parsed = urlparse(url)
+                    masked_netloc = f"{parsed.username}:***@{parsed.hostname}:{parsed.port}"
+                    p_copy["display_url"] = f"{parsed.scheme}://{masked_netloc}"
+                else:
+                    p_copy["display_url"] = url
+                safe_list.append(p_copy)
         return safe_list
 
     def resolve_proxy_url(self, proxy_id: str) -> Optional[str]:
@@ -234,16 +261,110 @@ class ProxyPool:
         self._save()
         return self.list_proxies()
 
+    def _find_proxy_entry(self, proxy_id_or_url: str) -> Optional[Dict[str, Any]]:
+        """Finds proxy entry by its unique ID or raw URL."""
+        if not proxy_id_or_url:
+            return None
+        for p in self.proxies:
+            if p.get("id") == proxy_id_or_url or p.get("url") == proxy_id_or_url:
+                return p
+        return None
+
+    def record_outcome(
+        self,
+        proxy_id_or_url: str,
+        success: bool,
+        status_code: Optional[int] = None,
+        error_type: Optional[str] = None
+    ):
+        """Thread-safe feedback hook recording request success or failure for circuit breaking."""
+        entry = self._find_proxy_entry(proxy_id_or_url)
+        if not entry:
+            return
+
+        pid = entry.get("id")
+        now = time.time()
+        with self._lock:
+            health = self._health_tracker.setdefault(pid, ProxyHealth(proxy_id=pid))
+            health.total_requests += 1
+
+            if success:
+                health.successful_requests += 1
+                health.failure_count = 0
+                health.consecutive_429s = 0
+                health.state = CircuitBreakerState.CLOSED
+                if entry.get("status") in ("untested", "offline"):
+                    entry["status"] = "online"
+            else:
+                health.failure_count += 1
+                health.last_failure_time = now
+
+                # Immediate trip conditions: HTTP 429, CAPTCHA, or challenge
+                if status_code == 429 or error_type in ("challenge_wall", "blocked", "rate_limit"):
+                    health.consecutive_429s += 1
+                    cooldown = min(900.0 * (2 ** (health.consecutive_429s - 1)), 7200.0)  # 15m to 2h max
+                    health.quarantined_until = now + cooldown
+                    health.state = CircuitBreakerState.OPEN
+                    logger.warning(
+                        f"Proxy '{pid}' QUARANTINED for {cooldown / 60:.1f}m "
+                        f"(Status: {status_code}, Error: {error_type})"
+                    )
+                elif health.failure_count >= 3:
+                    cooldown = 900.0  # 15 minutes
+                    health.quarantined_until = now + cooldown
+                    health.state = CircuitBreakerState.OPEN
+                    logger.warning(
+                        f"Proxy '{pid}' tripped circuit breaker ({health.failure_count} consecutive failures). "
+                        f"Quarantined for 15m."
+                    )
+
+    def is_quarantined(self, proxy_id_or_url: str) -> bool:
+        """Checks if a proxy is currently quarantined by the circuit breaker."""
+        entry = self._find_proxy_entry(proxy_id_or_url)
+        if not entry:
+            return False
+        pid = entry.get("id")
+        with self._lock:
+            h = self._health_tracker.get(pid)
+            if not h:
+                return False
+            now = time.time()
+            if h.state == CircuitBreakerState.OPEN:
+                if now >= h.quarantined_until:
+                    h.state = CircuitBreakerState.HALF_OPEN
+                    return False
+                return True
+            return False
+
     def get_next_proxy(self) -> Optional[str]:
-        """Get the next active/tested proxy URL in round-robin sequence (thread-safe)."""
+        """
+        Get the next active, non-quarantined proxy URL in round-robin sequence (thread-safe).
+        Automatically skips quarantined proxies and recovers expired ones to HALF_OPEN.
+        """
         with self._lock:
             if not self.proxies:
                 return None
-            
-            # Prefer online or untested proxies over confirmed offline ones
-            candidates = [p for p in self.proxies if p.get("status") in ("online", "slow", "untested")]
+
+            now = time.time()
+            # Promote any expired quarantines to HALF_OPEN
+            for pid, h in self._health_tracker.items():
+                if h.state == CircuitBreakerState.OPEN and now >= h.quarantined_until:
+                    h.state = CircuitBreakerState.HALF_OPEN
+
+            # Filter out confirmed OPEN (quarantined) proxies
+            available_proxies = [
+                p for p in self.proxies
+                if self._health_tracker.get(p.get("id"), ProxyHealth(p.get("id"))).state != CircuitBreakerState.OPEN
+            ]
+
+            # If all proxies are currently quarantined, fallback to any proxy to prevent complete freeze
+            if not available_proxies:
+                available_proxies = self.proxies
+
+            # Prefer online, slow, or untested over offline
+            candidates = [p for p in available_proxies if p.get("status") in ("online", "slow", "untested")]
             if not candidates:
-                candidates = self.proxies
+                candidates = available_proxies
 
             selected = candidates[self._index % len(candidates)]
             self._index += 1

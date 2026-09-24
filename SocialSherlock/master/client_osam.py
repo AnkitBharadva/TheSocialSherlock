@@ -37,7 +37,14 @@ class OsamFleetClient:
         concurrency: int = 2,
         pacing: str = "balanced",
         proxy: Optional[str] = None,
-        cookies: Optional[str] = None
+        cookies: Optional[str] = None,
+        is_hashtag: bool = False,
+        all_posts: bool = False,
+        all_comments: bool = False,
+        scrape_stories: bool = False,
+        scrape_highlights: bool = False,
+        max_followers: int = 0,
+        max_following: int = 0
     ) -> Dict[str, Any]:
         """Dispatch a single scraping job to Osam Fleet."""
         url = f"{self.base_url}/api/scrape"
@@ -50,7 +57,14 @@ class OsamFleetClient:
             "concurrency": concurrency,
             "pacing": pacing,
             "proxy": proxy,
-            "cookies": cookies
+            "cookies": cookies,
+            "is_hashtag": is_hashtag,
+            "all_posts": all_posts,
+            "all_comments": all_comments,
+            "scrape_stories": scrape_stories,
+            "scrape_highlights": scrape_highlights,
+            "max_followers": max_followers,
+            "max_following": max_following
         }
         async with httpx.AsyncClient(timeout=self.timeout) as client:
             res = await client.post(url, json=payload)
@@ -148,3 +162,105 @@ class OsamFleetClient:
         except Exception:
             pass
         return {}
+
+    async def search_vault(self, query: str, platform: Optional[str] = None, limit: int = 50) -> List[Dict[str, Any]]:
+        """Query SQLite FTS5 index for posts, comments, profiles, and IOCs."""
+        url = f"{self.base_url}/api/vault/search"
+        params = {"q": query, "limit": limit}
+        if platform:
+            params["platform"] = platform
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                res = await client.get(url, params=params)
+                if res.status_code == 200:
+                    return res.json().get("results", [])
+        except Exception as e:
+            logger.debug(f"Vault search failed: {e}")
+        return []
+
+    async def get_vault_entities_summary(self) -> Dict[str, Any]:
+        """Fetch summary counts of extracted IOC entities across all platforms."""
+        url = f"{self.base_url}/api/vault/entities/summary"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception:
+            pass
+        return {}
+
+    async def get_checkpoints(self) -> List[Dict[str, Any]]:
+        """Fetch all scraping checkpoints and pagination watermarks."""
+        url = f"{self.base_url}/api/checkpoints"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception:
+            pass
+        return []
+
+    async def get_network_graph(
+        self,
+        platform: Optional[str] = None,
+        target: Optional[str] = None,
+        max_nodes: int = 300,
+        include_entities: bool = True
+    ) -> Dict[str, Any]:
+        """Fetch cross-target OSINT network correlation graph."""
+        url = f"{self.base_url}/api/graph/network"
+        params = {"max_nodes": max_nodes, "include_entities": str(include_entities).lower()}
+        if platform:
+            params["platform"] = platform
+        if target:
+            params["target"] = target
+        try:
+            async with httpx.AsyncClient(timeout=12.0) as client:
+                res = await client.get(url, params=params)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception as e:
+            logger.debug(f"Failed to fetch network graph: {e}")
+        return {"nodes": [], "edges": [], "metrics": {}}
+
+    async def get_graph_stats(self) -> Dict[str, Any]:
+        """Fetch global OSINT graph entity metrics."""
+        url = f"{self.base_url}/api/graph/stats"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception:
+            pass
+        return {}
+
+    async def export_graph(self, export_format: str = "maltego", platform: Optional[str] = None) -> Optional[str]:
+        """Export OSINT graph in standard forensic format (maltego, gephi_nodes, gephi_edges, gexf)."""
+        url = f"{self.base_url}/api/export/graph/{export_format}"
+        params = {}
+        if platform:
+            params["platform"] = platform
+        try:
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                res = await client.get(url, params=params)
+                if res.status_code == 200:
+                    return res.text
+        except Exception as e:
+            logger.debug(f"Graph export failed: {e}")
+        return None
+
+    async def get_telemetry_stats(self) -> Dict[str, Any]:
+        """Fetch scraping reliability telemetry metrics and success rates."""
+        url = f"{self.base_url}/api/telemetry/stats"
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                res = await client.get(url)
+                if res.status_code == 200:
+                    return res.json()
+        except Exception:
+            pass
+        return {}
+

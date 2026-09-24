@@ -93,8 +93,19 @@ def start_scheduler(interval_minutes: int = 60, run_immediately: bool = True):
         replace_existing=True,
         max_instances=1,  # Never overlap crawl cycles
     )
+
+    # Add Continuous Real-Time Trend & Topic Detection (every 15 min)
+    from app.services.analysis.semantic_trend_engine import global_semantic_engine
+    _scheduler.add_job(
+        global_semantic_engine.run_trend_detection_cycle,
+        trigger=IntervalTrigger(minutes=15),
+        id="trend_detection_cycle",
+        name="Real-Time Trend & Topic Detection",
+        replace_existing=True,
+        max_instances=1,
+    )
     _scheduler.start()
-    logger.info("[Scheduler] Started — crawling every %d minutes", interval_minutes)
+    logger.info("[Scheduler] Started — crawling every %d min, semantic trend detection every 15 min", interval_minutes)
 
     # Fire the first crawl immediately so user doesn't wait
     if run_immediately:
@@ -102,10 +113,15 @@ def start_scheduler(interval_minutes: int = 60, run_immediately: bool = True):
 
 
 async def _fire_initial_crawl():
-    """Wait a few seconds after startup, then run the first crawl."""
+    """Wait a few seconds after startup, then run the first crawl & trend detection."""
     await asyncio.sleep(5)  # Let the app finish initializing
-    logger.info("[Scheduler] Running initial crawl cycle...")
-    await run_scheduled_crawl()
+    logger.info("[Scheduler] Running initial crawl & semantic trend detection cycle...")
+    from app.services.analysis.semantic_trend_engine import global_semantic_engine
+    await asyncio.gather(
+        run_scheduled_crawl(),
+        global_semantic_engine.run_trend_detection_cycle(),
+        return_exceptions=True
+    )
 
 
 def stop_scheduler():

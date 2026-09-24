@@ -49,6 +49,8 @@ class OsamDeepScrapeRequest(BaseModel):
     year_filter: Optional[int] = Field(default=None, description="Optional year filter e.g. 2024, 2025")
     month_filter: Optional[int] = Field(default=None, ge=1, le=12, description="Optional month filter (1-12)")
     download_media: bool = Field(default=True, description="Download post media locally")
+    pacing: Optional[str] = Field(default="balanced", description="stealth | balanced | turbo")
+    concurrency: int = Field(default=2, ge=1, le=10, description="Concurrent scraping workers")
 
 
 # ─── Background Investigation Runner ─────────────────────────────────────────
@@ -165,7 +167,7 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                             max_posts=20,
                             max_comments=10,
                             investigation_id=str(inv.id),
-                            db_session=session,
+                            db_session=None,
                         )
                     )
                 if ig_h:
@@ -177,7 +179,7 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                             max_posts=20,
                             max_comments=10,
                             investigation_id=str(inv.id),
-                            db_session=session,
+                            db_session=None,
                         )
                     )
 
@@ -375,12 +377,44 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                 )
                 session.add(kedge)
 
+            # 5.1. Multi-Dimensional Emotion Timeline & Audience Demographics
+            from app.services.analysis.emotion_engine import emotion_engine
+            from app.services.analysis.demographic_profiler import demographic_profiler
+
+            corpus_for_emotions = []
+            for c in all_raw_comments:
+                corpus_for_emotions.append({
+                    "content_text": c.get("comment_text", ""),
+                    "created_at": c.get("commented_at") or c.get("scraped_at"),
+                })
+            for p in verified_posts:
+                corpus_for_emotions.append({
+                    "content_text": p.get("content_text", ""),
+                    "created_at": p.get("posted_at") or p.get("scraped_at"),
+                })
+            emotion_timeline = emotion_engine.analyze_corpus_timeline(corpus_for_emotions)
+
+            corpus_for_demographics = []
+            for p in verified_posts:
+                corpus_for_demographics.append({
+                    "author_handle": p.get("author_handle"),
+                    "content_text": p.get("content_text"),
+                })
+            for c in all_raw_comments:
+                corpus_for_demographics.append({
+                    "author_handle": c.get("author_handle"),
+                    "content_text": c.get("comment_text"),
+                })
+            demographic_summary = demographic_profiler.profile_corpus(corpus_for_demographics)
+
             # 8. Mark Investigation Completed with pre-computed payloads
             inv.status = "COMPLETED"
             inv.last_scraped_at = datetime.now(timezone.utc)
             inv.executive_brief = exec_brief
             inv.sentiment_overview = sentiment_overview
             inv.temporal_dynamics = temporal_dynamics
+            inv.emotion_timeline = emotion_timeline
+            inv.demographic_summary = demographic_summary
             timeline_meta = dict(temporal_dynamics.get("platform_breakdown", {}))
             timeline_meta["pivots"] = pivots
             timeline_meta["disambiguation"] = disambiguation_telemetry
@@ -644,6 +678,8 @@ async def trigger_osam_deep_scrape(
             download_media=req.download_media,
             investigation_id=req.investigation_id,
             db_session=db,
+            pacing=req.pacing or "balanced",
+            concurrency=req.concurrency or 2,
         )
         return res
     except Exception as exc:

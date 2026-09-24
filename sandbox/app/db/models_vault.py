@@ -42,6 +42,9 @@ class Investigation(Base):
     temporal_dynamics = Column(JSON, nullable=True, comment="Comment velocity & engagement curves")
     dissemination_timeline = Column(JSON, nullable=True, comment="Cross-platform narrative flow")
     knowledge_graph_data = Column(JSON, nullable=True, comment="Pre-built nodes & edges for frontend")
+    emotion_timeline = Column(JSON, nullable=True, comment="Time-bucketed emotion fluctuations")
+    demographic_summary = Column(JSON, nullable=True, comment="Aggregate audience demographics")
+    network_topology = Column(JSON, nullable=True, comment="KOL rankings + community clusters")
 
     # Relationships
     news_articles = relationship("NewsArticle", back_populates="investigation", cascade="all, delete-orphan")
@@ -103,6 +106,9 @@ class SocialPost(Base):
     media_assets = Column(JSON, nullable=True, comment="Array of {url, type, local_path}")
     current_metrics = Column(JSON, nullable=True, comment="{views, likes, comments, shares, upvotes}")
     sentiment_score = Column(Float, nullable=True)
+    emotion_scores = Column(JSON, nullable=True, comment="{'sarcasm': 0.82, 'anxiety': 0.10, 'excitement': 0.05, 'supportive': 0.03, 'against': 0.91}")
+    primary_emotion = Column(String(32), nullable=True, comment="Dominant emotion: sarcasm|anxiety|excitement|supportive|against")
+    author_demographics = Column(JSON, nullable=True, comment="{'age_bracket': '25-34', 'country': 'India', 'language': 'en', 'interest': 'Tech'}")
 
     # Relationships
     investigation = relationship("Investigation", back_populates="social_posts")
@@ -155,6 +161,8 @@ class PostComment(Base):
     toxicity_score = Column(Float, nullable=True, comment="0.0 to 1.0")
     is_bot_suspected = Column(Boolean, nullable=True, default=False)
     language = Column(String(16), nullable=True)
+    emotion_scores = Column(JSON, nullable=True, comment="{'sarcasm': 0.82, 'anxiety': 0.10, 'excitement': 0.05, 'supportive': 0.03, 'against': 0.91}")
+    primary_emotion = Column(String(32), nullable=True, comment="Dominant emotion: sarcasm|anxiety|excitement|supportive|against")
 
     post = relationship("SocialPost", back_populates="comments")
     investigation = relationship("Investigation", back_populates="comments")
@@ -207,3 +215,20 @@ class KnowledgeEdge(Base):
     __table_args__ = (
         Index("idx_kedge_investigation", "investigation_id"),
     )
+
+
+class DemographicProfile(Base):
+    """Aggregate anonymized demographic profile for an investigation's audience."""
+    __tablename__ = "demographic_profiles"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    investigation_id = Column(UUID(as_uuid=True), ForeignKey("investigations.id", ondelete="CASCADE"), nullable=False, unique=True)
+    total_authors_analyzed = Column(Integer, default=0)
+    age_distribution = Column(JSON, nullable=False, comment="{'18-24': 22.5, '25-34': 46.1, ...}")
+    geographic_distribution = Column(JSON, nullable=False, comment="{'India': 52.1, ...}")
+    language_distribution = Column(JSON, nullable=False, comment="{'en': 74.2, 'hi': 18.5, ...}")
+    professional_interests = Column(JSON, nullable=False, comment="{'Tech & Engineering': 38.2, ...}")
+    created_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+
+    investigation = relationship("Investigation", backref="demographic_profile")
+

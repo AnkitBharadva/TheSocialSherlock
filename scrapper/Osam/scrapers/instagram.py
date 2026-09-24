@@ -5,8 +5,10 @@ import logging
 from datetime import datetime, timezone
 from typing import List, Dict, Any
 from models.profile import UserProfile, Identity, BioStats
-from models.post import Post, Engagement, MediaItem, Liker
+from models.post import Post, Engagement, MediaItem, Liker, LocationData
 from models.comment import Comment, Reply
+from models.story import StoryItem, HighlightAlbum
+from models.network import UserNetworkItem
 from scrapers.base import BaseScraper, ProfileNotFoundError, PrivateProfileError, DetectionError
 from scrapling.fetchers import DynamicFetcher
 from scrapling.engines.toolbelt.custom import Response
@@ -305,10 +307,30 @@ class InstagramScraper(BaseScraper):
                     n_match = re.search(r'from\s+(.*?)\s+\(@', meta_desc)
                     if n_match: full_name = n_match.group(1)
 
+                resolved_uid = "0"
+                try:
+                    js_resolve = """
+                    (uname) => {
+                        const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                        if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                        const html = document.documentElement.innerHTML;
+                        const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                                  html.match(/"owner":{"id":"(\\d+)"/i) ||
+                                  html.match(/"user_id":"(\\d+)"/i) ||
+                                  html.match(/"profilePage_(\\d+)"/i) ||
+                                  html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                        if (m && m[1]) return m[1];
+                        return "0";
+                    }
+                    """
+                    resolved_uid = str(safe_evaluate(page, js_resolve, username) or "0")
+                except Exception:
+                    pass
+
                 user_data = {
                     "username": username,
                     "full_name": full_name,
-                    "id": "0",
+                    "id": resolved_uid,
                     "profile_pic_url_hd": meta_img,
                     "is_verified": False,
                     "is_private": False,
@@ -336,6 +358,22 @@ class InstagramScraper(BaseScraper):
                 from utils.media import get_file_extension
                 profile_photo_ext = get_file_extension(profile_pic_url)
                 
+            # Extract business location/address if available
+            prof_location = None
+            biz_addr = user_data.get("business_address_json")
+            if biz_addr:
+                try:
+                    if isinstance(biz_addr, str):
+                        import json as j_mod
+                        biz_dict = j_mod.loads(biz_addr)
+                    else:
+                        biz_dict = biz_addr
+                    city_n = biz_dict.get("city_name")
+                    st_n = biz_dict.get("street_address")
+                    prof_location = f"{st_n}, {city_n}" if (st_n and city_n) else (city_n or st_n)
+                except Exception:
+                    pass
+
             identity = Identity(
                 username=user_data.get("username", username),
                 full_name=user_data.get("full_name"),
@@ -344,7 +382,8 @@ class InstagramScraper(BaseScraper):
                 profile_pic_local=f"profile_photo.{profile_photo_ext}",
                 is_verified=user_data.get("is_verified", False),
                 account_type=account_type,
-                external_url=user_data.get("external_url")
+                external_url=user_data.get("external_url"),
+                location=prof_location
             )
             
             bio_stats = BioStats(
@@ -806,6 +845,33 @@ class InstagramScraper(BaseScraper):
                 
                 posted_time = node.get("taken_at_timestamp") or node.get("taken_at")
                 
+                # Extract Location Geotag
+                loc_data = None
+                raw_loc = node.get("location")
+                if raw_loc and isinstance(raw_loc, dict):
+                    l_pk = str(raw_loc.get("pk") or raw_loc.get("id") or "")
+                    l_name = raw_loc.get("name")
+                    l_lat = raw_loc.get("lat") or raw_loc.get("latitude")
+                    l_lng = raw_loc.get("lng") or raw_loc.get("longitude")
+                    l_city = raw_loc.get("city")
+                    l_address = raw_loc.get("address")
+                    try:
+                        l_lat = float(l_lat) if l_lat is not None else None
+                    except (ValueError, TypeError):
+                        l_lat = None
+                    try:
+                        l_lng = float(l_lng) if l_lng is not None else None
+                    except (ValueError, TypeError):
+                        l_lng = None
+                    loc_data = LocationData(
+                        name=l_name,
+                        place_id=l_pk if l_pk else None,
+                        latitude=l_lat,
+                        longitude=l_lng,
+                        city=l_city,
+                        street_address=l_address
+                    )
+
                 # Create Post object
                 post_obj = Post(
                     post_id=post_id,
@@ -817,6 +883,7 @@ class InstagramScraper(BaseScraper):
                     posted_at=format_iso_timestamp(posted_time),
                     engagement=engagement,
                     media=media_list,
+                    location=loc_data,
                     comments=comments_list,
                     likers=likers_list
                 )
@@ -1332,6 +1399,33 @@ class InstagramScraper(BaseScraper):
                 
                 posted_time = node.get("taken_at_timestamp") or node.get("taken_at")
                 
+                # Extract Location Geotag
+                loc_data = None
+                raw_loc = node.get("location")
+                if raw_loc and isinstance(raw_loc, dict):
+                    l_pk = str(raw_loc.get("pk") or raw_loc.get("id") or "")
+                    l_name = raw_loc.get("name")
+                    l_lat = raw_loc.get("lat") or raw_loc.get("latitude")
+                    l_lng = raw_loc.get("lng") or raw_loc.get("longitude")
+                    l_city = raw_loc.get("city")
+                    l_address = raw_loc.get("address")
+                    try:
+                        l_lat = float(l_lat) if l_lat is not None else None
+                    except (ValueError, TypeError):
+                        l_lat = None
+                    try:
+                        l_lng = float(l_lng) if l_lng is not None else None
+                    except (ValueError, TypeError):
+                        l_lng = None
+                    loc_data = LocationData(
+                        name=l_name,
+                        place_id=l_pk if l_pk else None,
+                        latitude=l_lat,
+                        longitude=l_lng,
+                        city=l_city,
+                        street_address=l_address
+                    )
+
                 post_obj = Post(
                     post_id=post_id,
                     post_url=post_url,
@@ -1342,6 +1436,7 @@ class InstagramScraper(BaseScraper):
                     posted_at=format_iso_timestamp(posted_time),
                     engagement=engagement,
                     media=media_list,
+                    location=loc_data,
                     comments=comments_list,
                     likers=likers_list
                 )
@@ -2166,6 +2261,33 @@ class InstagramScraper(BaseScraper):
         )
         posted_time = node.get("taken_at_timestamp") or node.get("taken_at")
         
+        # Extract Location Geotag
+        loc_data = None
+        raw_loc = node.get("location")
+        if raw_loc and isinstance(raw_loc, dict):
+            l_pk = str(raw_loc.get("pk") or raw_loc.get("id") or "")
+            l_name = raw_loc.get("name")
+            l_lat = raw_loc.get("lat") or raw_loc.get("latitude")
+            l_lng = raw_loc.get("lng") or raw_loc.get("longitude")
+            l_city = raw_loc.get("city")
+            l_address = raw_loc.get("address")
+            try:
+                l_lat = float(l_lat) if l_lat is not None else None
+            except (ValueError, TypeError):
+                l_lat = None
+            try:
+                l_lng = float(l_lng) if l_lng is not None else None
+            except (ValueError, TypeError):
+                l_lng = None
+            loc_data = LocationData(
+                name=l_name,
+                place_id=l_pk if l_pk else None,
+                latitude=l_lat,
+                longitude=l_lng,
+                city=l_city,
+                street_address=l_address
+            )
+
         post_obj = Post(
             post_id=post_id,
             post_url=post_url,
@@ -2176,8 +2298,573 @@ class InstagramScraper(BaseScraper):
             posted_at=format_iso_timestamp(posted_time),
             engagement=engagement,
             media=media_list,
+            location=loc_data,
             comments=comments_list,
             likers=likers_list
         )
         self.stats["posts_scraped"] += 1
         return post_obj
+
+    def scrape_stories(self, user_id: str, username: str, page=None) -> List[StoryItem]:
+        """Scrape active 24-hour ephemeral stories for target Instagram user."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[StoryItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_stories(user_id, username, page=p)
+            try:
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f"https://www.instagram.com/{username}/", page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping stories for @{username}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping active 24h stories for @{username} (ID: {user_id})...")
+        js_stories_script = """
+        async (userId) => {
+            try {
+                const csrfToken = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+                const res = await fetch(`/api/v1/feed/reels_media/?user_ids=${userId}`, {
+                    headers: {
+                        'x-ig-app-id': '936619743392459',
+                        'x-csrftoken': csrfToken
+                    }
+                });
+                const text = await res.text();
+                if (res.status === 200 && text && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+                    return { "status": 200, "data": JSON.parse(text) };
+                }
+                return { "status": res.status, "error": text.slice(0, 300) };
+            } catch (e) {
+                return { "status": 500, "error": e.toString() };
+            }
+        }
+        """
+        stories_list: List[StoryItem] = []
+        try:
+            res = page.evaluate(js_stories_script, str(user_id))
+            if res.get("status") == 200:
+                data = res.get("data", {})
+                reels = data.get("reels", {}) or {}
+                user_reel = reels.get(str(user_id)) or {}
+                if not user_reel and data.get("reels_media"):
+                    user_reel = data["reels_media"][0] if data["reels_media"] else {}
+                
+                raw_items = user_reel.get("items", []) or []
+                self.logger.info(f"Found {len(raw_items)} active stories for @{username}")
+                
+                for it in raw_items:
+                    s_id = str(it.get("pk") or it.get("id"))
+                    is_vid = (it.get("media_type") == 2 or bool(it.get("video_versions")))
+                    m_type = "video" if is_vid else "photo"
+                    
+                    m_url = None
+                    if is_vid and it.get("video_versions"):
+                        m_url = it["video_versions"][0].get("url")
+                    elif it.get("image_versions2", {}).get("candidates"):
+                        m_url = it["image_versions2"]["candidates"][0].get("url")
+                        
+                    if not m_url:
+                        continue
+                        
+                    exp_at = format_iso_timestamp(it.get("expiring_at")) if it.get("expiring_at") else None
+                    p_at = format_iso_timestamp(it.get("taken_at")) if it.get("taken_at") else None
+                    cap = it.get("caption", {}).get("text") if isinstance(it.get("caption"), dict) else None
+                    
+                    mentions = [m.get("user", {}).get("username") for m in it.get("reel_mentions", []) if isinstance(m, dict) and m.get("user")]
+                    links = [l.get("url") for l in it.get("story_cta", []) if isinstance(l, dict) and l.get("url")]
+                    
+                    ext = get_file_extension(m_url)
+                    stories_list.append(StoryItem(
+                        story_id=s_id,
+                        media_type=m_type,
+                        media_url=m_url,
+                        local_path=f"stories/media/{s_id}.{ext}",
+                        expiring_at=exp_at,
+                        posted_at=p_at,
+                        caption=cap,
+                        story_mentions=mentions,
+                        story_links=links,
+                        duration_sec=it.get("video_duration") if is_vid else None
+                    ))
+            else:
+                self.logger.warning(f"Failed to fetch stories for @{username}: {res}")
+        except Exception as e:
+            self.logger.warning(f"Error extracting stories for @{username}: {e}")
+            
+        return stories_list
+
+    def scrape_highlights(self, user_id: str, username: str, page=None) -> List[HighlightAlbum]:
+        """Scrape permanent story highlight albums for target Instagram user."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[HighlightAlbum] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_highlights(user_id, username, page=p)
+            try:
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f"https://www.instagram.com/{username}/", page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping highlights for @{username}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping highlight albums for @{username} (ID: {user_id})...")
+        js_tray_script = """
+        async (userId) => {
+            try {
+                const csrfToken = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+                const res = await fetch(`/api/v1/highlights/${userId}/highlights_tray/`, {
+                    headers: {
+                        'x-ig-app-id': '936619743392459',
+                        'x-csrftoken': csrfToken
+                    }
+                });
+                const text = await res.text();
+                if (res.status === 200 && text && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+                    return { "status": 200, "data": JSON.parse(text) };
+                }
+                return { "status": res.status, "error": text.slice(0, 300) };
+            } catch (e) {
+                return { "status": 500, "error": e.toString() };
+            }
+        }
+        """
+        js_hl_media_script = """
+        async (hlId) => {
+            try {
+                const csrfToken = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+                const res = await fetch(`/api/v1/feed/reels_media/?user_ids=${hlId}`, {
+                    headers: {
+                        'x-ig-app-id': '936619743392459',
+                        'x-csrftoken': csrfToken
+                    }
+                });
+                const text = await res.text();
+                if (res.status === 200 && text && (text.trim().startsWith('{') || text.trim().startsWith('['))) {
+                    return { "status": 200, "data": JSON.parse(text) };
+                }
+                return { "status": res.status, "error": text.slice(0, 300) };
+            } catch (e) {
+                return { "status": 500, "error": e.toString() };
+            }
+        }
+        """
+        highlights_list: List[HighlightAlbum] = []
+        try:
+            tray_res = page.evaluate(js_tray_script, str(user_id))
+            if tray_res.get("status") == 200:
+                tray_items = tray_res.get("data", {}).get("tray", []) or []
+                self.logger.info(f"Found {len(tray_items)} highlight albums for @{username}")
+                
+                for tray in tray_items:
+                    hl_id = str(tray.get("id"))
+                    title = tray.get("title", "Highlight")
+                    cover_url = tray.get("cover_media", {}).get("cropped_image_version", {}).get("url")
+                    m_count = tray.get("media_count", 0)
+                    
+                    album_stories: List[StoryItem] = []
+                    # Fetch media items inside this highlight album
+                    hl_media_res = page.evaluate(js_hl_media_script, hl_id)
+                    if hl_media_res.get("status") == 200:
+                        hl_data = hl_media_res.get("data", {})
+                        reels = hl_data.get("reels", {}) or {}
+                        hl_reel = reels.get(hl_id) or (hl_data.get("reels_media", [{}])[0] if hl_data.get("reels_media") else {})
+                        raw_items = hl_reel.get("items", []) or []
+                        
+                        clean_title = re.sub(r'[<>:"/\\|?*]', '_', title).strip() or "Album"
+                        for it in raw_items:
+                            s_id = str(it.get("pk") or it.get("id"))
+                            is_vid = (it.get("media_type") == 2 or bool(it.get("video_versions")))
+                            m_type = "video" if is_vid else "photo"
+                            m_url = it["video_versions"][0].get("url") if (is_vid and it.get("video_versions")) else (it.get("image_versions2", {}).get("candidates", [{}])[0].get("url"))
+                            if not m_url:
+                                continue
+                            ext = get_file_extension(m_url)
+                            album_stories.append(StoryItem(
+                                story_id=s_id,
+                                media_type=m_type,
+                                media_url=m_url,
+                                local_path=f"highlights/{clean_title}/{s_id}.{ext}",
+                                posted_at=format_iso_timestamp(it.get("taken_at")) if it.get("taken_at") else None,
+                                caption=it.get("caption", {}).get("text") if isinstance(it.get("caption"), dict) else None,
+                                duration_sec=it.get("video_duration") if is_vid else None
+                            ))
+                            
+                    highlights_list.append(HighlightAlbum(
+                        highlight_id=hl_id,
+                        title=title,
+                        cover_media_url=cover_url,
+                        media_count=m_count,
+                        stories=album_stories
+                    ))
+                    page.wait_for_timeout(random.randint(400, 1000))
+            else:
+                self.logger.warning(f"Failed to fetch highlights tray for @{username}: {tray_res}")
+        except Exception as e:
+            self.logger.warning(f"Error extracting highlights for @{username}: {e}")
+            
+        return highlights_list
+
+    def scrape_followers(self, user_id: str, username: str, page=None, max_followers: int = 50) -> List[UserNetworkItem]:
+        """Scrape followers list for target Instagram user up to max_followers."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[UserNetworkItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_followers(user_id, username, page=p, max_followers=max_followers)
+            try:
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f"https://www.instagram.com/{username}/", page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping followers for @{username}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping up to {max_followers} followers for @{username} (ID: {user_id})...")
+        
+        # Ensure user_id is numeric, otherwise resolve it in page context
+        if not user_id or not str(user_id).isdigit() or str(user_id) == "0":
+            try:
+                js_resolve = """
+                (uname) => {
+                    const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                    if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                    const html = document.documentElement.innerHTML;
+                    const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                              html.match(/"owner":{"id":"(\\d+)"/i) ||
+                              html.match(/"user_id":"(\\d+)"/i) ||
+                              html.match(/"profilePage_(\\d+)"/i) ||
+                              html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                    if (m && m[1]) return m[1];
+                    return "";
+                }
+                """
+                found_uid = page.evaluate(js_resolve, username)
+                if found_uid and str(found_uid).isdigit():
+                    user_id = str(found_uid)
+                    self.logger.info(f"Resolved numeric user_id for @{username}: {user_id}")
+            except Exception as re_err:
+                self.logger.debug(f"Could not resolve numeric user_id: {re_err}")
+
+        followers: List[UserNetworkItem] = []
+        js_followers_script = """
+        async (args) => {
+            const { userId, maxUsers } = args;
+            if (!userId || userId === "0" || !/^\\d+$/.test(userId)) return [];
+            let users = [];
+            let maxId = "";
+            let hasMore = true;
+            const csrfToken = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+            while (hasMore && users.length < maxUsers) {
+                try {
+                    const url = `/api/v1/friendships/${userId}/followers/?count=50${maxId ? `&max_id=${maxId}` : ''}`;
+                    const res = await fetch(url, {
+                        headers: {
+                            'x-ig-app-id': '936619743392459',
+                            'x-csrftoken': csrfToken
+                        }
+                    });
+                    if (res.status !== 200) break;
+                    const json = await res.json();
+                    const batch = json.users || [];
+                    if (!batch.length) break;
+                    users = users.concat(batch);
+                    maxId = json.next_max_id || "";
+                    hasMore = Boolean(json.big_list || maxId);
+                    if (!maxId || users.length >= maxUsers) break;
+                } catch (e) {
+                    break;
+                }
+            }
+            return users.slice(0, maxUsers);
+        }
+        """
+        try:
+            raw_users = page.evaluate(js_followers_script, {"userId": str(user_id), "maxUsers": max_followers}) or []
+            if raw_users:
+                self.logger.info(f"Retrieved {len(raw_users)} followers via API for @{username}")
+                for u in raw_users:
+                    u_name = u.get("username") or ""
+                    full_name = u.get("full_name") or u_name
+                    if not u_name and full_name:
+                        u_name = full_name
+                    if u_name:
+                        followers.append(UserNetworkItem(
+                            user_id=str(u.get("pk") or u.get("id") or u_name),
+                            username=u_name,
+                            full_name=full_name,
+                            profile_pic_url=u.get("profile_pic_url"),
+                            is_verified=bool(u.get("is_verified")),
+                            is_private=bool(u.get("is_private")),
+                            relationship_type="follower",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+        except Exception as e:
+            self.logger.warning(f"Error scraping followers via API for @{username}: {e}")
+
+        # DOM modal fallback if API yielded no followers
+        if not followers:
+            self.logger.info(f"Friendships API returned 0 followers. Attempting DOM modal extraction for @{username}...")
+            try:
+                flw_link_sel = f'a[href*="/{username}/followers/"], a[href$="/followers/"], a[href*="followers"]'
+                link_loc = page.locator(flw_link_sel)
+                if link_loc.count() > 0:
+                    link_loc.first.click()
+                    page.wait_for_timeout(2500)
+                    
+                    js_dom_followers = """
+                    async (maxCount) => {
+                        const results = [];
+                        const dialog = document.querySelector('div[role="dialog"]');
+                        if (!dialog) return results;
+                        const scrollContainer = dialog.querySelector('div[style*="overflow"], div._aano, div.x1n2onr6') || dialog;
+                        
+                        let rounds = 0;
+                        while (results.length < maxCount && rounds < 10) {
+                            rounds++;
+                            const rows = dialog.querySelectorAll('a[role="link"][href^="/"]');
+                            rows.forEach(a => {
+                                if (results.length >= maxCount) return;
+                                const href = a.getAttribute('href') || "";
+                                const uname = href.replace(/^\\/+|\\/+$/g, '').split('/')[0].split('?')[0];
+                                if (!uname || ['explore', 'direct', 'reels', 'stories'].includes(uname.toLowerCase())) return;
+                                
+                                const card = a.closest('div.x1dm5hii') || a.parentElement?.parentElement;
+                                let fullName = "";
+                                if (card) {
+                                    const spans = Array.from(card.querySelectorAll('span'));
+                                    for (const s of spans) {
+                                        const t = s.textContent?.trim() || "";
+                                        if (t && t.toLowerCase() !== uname.toLowerCase() && !['Follow', 'Following', 'Remove'].includes(t)) {
+                                            fullName = t;
+                                            break;
+                                        }
+                                    }
+                                }
+                                const img = a.querySelector('img')?.getAttribute('src') || card?.querySelector('img')?.getAttribute('src') || "";
+                                const isVerified = Boolean(card?.querySelector('svg[aria-label*="Verified"]'));
+                                
+                                if (!results.some(r => r.username.toLowerCase() === uname.toLowerCase())) {
+                                    results.push({
+                                        username: uname,
+                                        fullName: fullName || uname,
+                                        pfp: img,
+                                        isVerified: isVerified
+                                    });
+                                }
+                            });
+                            if (results.length >= maxCount) break;
+                            scrollContainer.scrollBy(0, 1000);
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
+                        return results;
+                    }
+                    """
+                    dom_items = page.evaluate(js_dom_followers, max_followers) or []
+                    for di in dom_items:
+                        followers.append(UserNetworkItem(
+                            user_id=str(di.get("username")),
+                            username=str(di.get("username")),
+                            full_name=di.get("fullName") or di.get("username"),
+                            profile_pic_url=di.get("pfp"),
+                            is_verified=bool(di.get("isVerified")),
+                            relationship_type="follower",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+                    self.logger.info(f"DOM modal extracted {len(followers)} followers for @{username}")
+                    # Close dialog by clicking close button or pressing Escape
+                    try:
+                        page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+            except Exception as dome:
+                self.logger.debug(f"Instagram DOM followers modal extraction error: {dome}")
+            
+        return followers
+
+    def scrape_following(self, user_id: str, username: str, page=None, max_following: int = 50) -> List[UserNetworkItem]:
+        """Scrape following list for target Instagram user up to max_following."""
+        if page is None:
+            from scrapling.engines._browsers._controllers import DynamicSession
+            kwargs = self.get_fetcher_kwargs()
+            res_items: List[UserNetworkItem] = []
+            def action(p):
+                nonlocal res_items
+                p.wait_for_timeout(2000)
+                res_items = self.scrape_following(user_id, username, page=p, max_following=max_following)
+            try:
+                with DynamicSession(**kwargs) as session:
+                    session.fetch(f"https://www.instagram.com/{username}/", page_action=action)
+            except Exception as e:
+                self.logger.warning(f"Session error scraping following for @{username}: {e}")
+            return res_items
+
+        self.logger.info(f"Scraping up to {max_following} following for @{username} (ID: {user_id})...")
+        
+        # Ensure user_id is numeric, otherwise resolve it in page context
+        if not user_id or not str(user_id).isdigit() or str(user_id) == "0":
+            try:
+                js_resolve = """
+                (uname) => {
+                    const metaOwner = document.querySelector('meta[property="instapp:owner_user_id"]')?.getAttribute('content');
+                    if (metaOwner && /^\\d+$/.test(metaOwner)) return metaOwner;
+                    const html = document.documentElement.innerHTML;
+                    const m = html.match(/"instapp:owner_user_id"\\s+content="(\\d+)"/i) ||
+                              html.match(/"owner":{"id":"(\\d+)"/i) ||
+                              html.match(/"user_id":"(\\d+)"/i) ||
+                              html.match(/"profilePage_(\\d+)"/i) ||
+                              html.match(new RegExp(`"id":"(\\\\d+)","username":"${uname}"`, "i"));
+                    if (m && m[1]) return m[1];
+                    return "";
+                }
+                """
+                found_uid = page.evaluate(js_resolve, username)
+                if found_uid and str(found_uid).isdigit():
+                    user_id = str(found_uid)
+                    self.logger.info(f"Resolved numeric user_id for @{username}: {user_id}")
+            except Exception as re_err:
+                self.logger.debug(f"Could not resolve numeric user_id: {re_err}")
+
+        following: List[UserNetworkItem] = []
+        js_following_script = """
+        async (args) => {
+            const { userId, maxUsers } = args;
+            if (!userId || userId === "0" || !/^\\d+$/.test(userId)) return [];
+            let users = [];
+            let maxId = "";
+            let hasMore = true;
+            const csrfToken = document.cookie.match(/csrftoken=([^;]+)/)?.[1] || "";
+            while (hasMore && users.length < maxUsers) {
+                try {
+                    const url = `/api/v1/friendships/${userId}/following/?count=50${maxId ? `&max_id=${maxId}` : ''}`;
+                    const res = await fetch(url, {
+                        headers: {
+                            'x-ig-app-id': '936619743392459',
+                            'x-csrftoken': csrfToken
+                        }
+                    });
+                    if (res.status !== 200) break;
+                    const json = await res.json();
+                    const batch = json.users || [];
+                    if (!batch.length) break;
+                    users = users.concat(batch);
+                    maxId = json.next_max_id || "";
+                    hasMore = Boolean(json.big_list || maxId);
+                    if (!maxId || users.length >= maxUsers) break;
+                } catch (e) {
+                    break;
+                }
+            }
+            return users.slice(0, maxUsers);
+        }
+        """
+        try:
+            raw_users = page.evaluate(js_following_script, {"userId": str(user_id), "maxUsers": max_following}) or []
+            if raw_users:
+                self.logger.info(f"Retrieved {len(raw_users)} following accounts via API for @{username}")
+                for u in raw_users:
+                    u_name = u.get("username") or ""
+                    full_name = u.get("full_name") or u_name
+                    if not u_name and full_name:
+                        u_name = full_name
+                    if u_name:
+                        following.append(UserNetworkItem(
+                            user_id=str(u.get("pk") or u.get("id") or u_name),
+                            username=u_name,
+                            full_name=full_name,
+                            profile_pic_url=u.get("profile_pic_url"),
+                            is_verified=bool(u.get("is_verified")),
+                            is_private=bool(u.get("is_private")),
+                            relationship_type="following",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+        except Exception as e:
+            self.logger.warning(f"Error scraping following accounts via API for @{username}: {e}")
+
+        # DOM modal fallback if API yielded no following
+        if not following:
+            self.logger.info(f"Friendships API returned 0 following. Attempting DOM modal extraction for @{username}...")
+            try:
+                flg_link_sel = f'a[href*="/{username}/following/"], a[href$="/following/"], a[href*="following"]'
+                link_loc = page.locator(flg_link_sel)
+                if link_loc.count() > 0:
+                    link_loc.first.click()
+                    page.wait_for_timeout(2500)
+                    
+                    js_dom_following = """
+                    async (maxCount) => {
+                        const results = [];
+                        const dialog = document.querySelector('div[role="dialog"]');
+                        if (!dialog) return results;
+                        const scrollContainer = dialog.querySelector('div[style*="overflow"], div._aano, div.x1n2onr6') || dialog;
+                        
+                        let rounds = 0;
+                        while (results.length < maxCount && rounds < 10) {
+                            rounds++;
+                            const rows = dialog.querySelectorAll('a[role="link"][href^="/"]');
+                            rows.forEach(a => {
+                                if (results.length >= maxCount) return;
+                                const href = a.getAttribute('href') || "";
+                                const uname = href.replace(/^\\/+|\\/+$/g, '').split('/')[0].split('?')[0];
+                                if (!uname || ['explore', 'direct', 'reels', 'stories'].includes(uname.toLowerCase())) return;
+                                
+                                const card = a.closest('div.x1dm5hii') || a.parentElement?.parentElement;
+                                let fullName = "";
+                                if (card) {
+                                    const spans = Array.from(card.querySelectorAll('span'));
+                                    for (const s of spans) {
+                                        const t = s.textContent?.trim() || "";
+                                        if (t && t.toLowerCase() !== uname.toLowerCase() && !['Follow', 'Following', 'Remove'].includes(t)) {
+                                            fullName = t;
+                                            break;
+                                        }
+                                    }
+                                }
+                                const img = a.querySelector('img')?.getAttribute('src') || card?.querySelector('img')?.getAttribute('src') || "";
+                                const isVerified = Boolean(card?.querySelector('svg[aria-label*="Verified"]'));
+                                
+                                if (!results.some(r => r.username.toLowerCase() === uname.toLowerCase())) {
+                                    results.push({
+                                        username: uname,
+                                        fullName: fullName || uname,
+                                        pfp: img,
+                                        isVerified: isVerified
+                                    });
+                                }
+                            });
+                            if (results.length >= maxCount) break;
+                            scrollContainer.scrollBy(0, 1000);
+                            await new Promise(r => setTimeout(r, 1000));
+                        }
+                        return results;
+                    }
+                    """
+                    dom_items = page.evaluate(js_dom_following, max_following) or []
+                    for di in dom_items:
+                        following.append(UserNetworkItem(
+                            user_id=str(di.get("username")),
+                            username=str(di.get("username")),
+                            full_name=di.get("fullName") or di.get("username"),
+                            profile_pic_url=di.get("pfp"),
+                            is_verified=bool(di.get("isVerified")),
+                            relationship_type="following",
+                            scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+                        ))
+                    self.logger.info(f"DOM modal extracted {len(following)} following accounts for @{username}")
+                    try:
+                        page.keyboard.press("Escape")
+                    except Exception:
+                        pass
+            except Exception as dome:
+                self.logger.debug(f"Instagram DOM following modal extraction error: {dome}")
+            
+        return following
+
