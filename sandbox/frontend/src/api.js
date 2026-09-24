@@ -88,7 +88,7 @@ export const api = {
   getHealth: () =>
     fetch('/health').then(handleResponse),
 
-  // Trinetra Unified Investigation Vault
+  // Social Sherlock Unified Investigation Vault
   investigate: (query, forceRefresh = false) =>
     fetch(`${API_BASE}/investigate/`, {
       method: 'POST',
@@ -137,6 +137,149 @@ export const api = {
 
   getDaemonTargets: () =>
     fetch(`${API_BASE}/analytics/daemon/targets`).then(handleResponse),
+
+  // ─── Fleet Proxy (Osam ScrapeFleet) ────────────────────────────────────────
+  fleetHealth: () =>
+    fetch(`${API_BASE}/fleet/health`).then(handleResponse),
+
+  fleetStartScrape: (data) =>
+    fetch(`${API_BASE}/fleet/scrape`, { method: 'POST', headers: getHeaders(), body: JSON.stringify(data) }).then(handleResponse),
+
+  fleetGetJobs: () =>
+    fetch(`${API_BASE}/fleet/jobs`).then(handleResponse),
+
+  fleetGetJob: (id) =>
+    fetch(`${API_BASE}/fleet/jobs/${id}`).then(handleResponse),
+
+  fleetGetJobLogs: (id) =>
+    fetch(`${API_BASE}/fleet/jobs/${id}/logs`).then(handleResponse),
+
+  fleetStopJob: (id) =>
+    fetch(`${API_BASE}/fleet/jobs/${id}/stop`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetStopAll: () =>
+    fetch(`${API_BASE}/fleet/jobs/stop-all`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetGetProxies: () =>
+    fetch(`${API_BASE}/fleet/proxies`).then(handleResponse),
+
+  fleetAddProxies: (raw) =>
+    fetch(`${API_BASE}/fleet/proxies`, { method: 'POST', headers: getHeaders(), body: JSON.stringify({ raw_proxies: raw }) }).then(handleResponse),
+
+  fleetDeleteProxy: (id) =>
+    fetch(`${API_BASE}/fleet/proxies/${id}`, { method: 'DELETE', headers: getHeaders() }).then(handleResponse),
+
+  fleetTestProxies: () =>
+    fetch(`${API_BASE}/fleet/proxies/test-all`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetTestSingleProxy: (id) =>
+    fetch(`${API_BASE}/fleet/proxies/test/${id}`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetGetCookies: () =>
+    fetch(`${API_BASE}/fleet/cookies`).then(handleResponse),
+
+  fleetDeleteCookie: (platform, filename) =>
+    fetch(`${API_BASE}/fleet/cookies/${platform}/${filename}`, { method: 'DELETE', headers: getHeaders() }).then(handleResponse),
+
+  fleetGetCookieLeases: () =>
+    fetch(`${API_BASE}/fleet/cookies/leases`).then(handleResponse),
+
+  fleetVaultSearch: (params) => {
+    const qs = new URLSearchParams(params).toString();
+    return fetch(`${API_BASE}/fleet/vault/search?${qs}`).then(handleResponse);
+  },
+
+  fleetVaultEntitiesSummary: () =>
+    fetch(`${API_BASE}/fleet/vault/entities/summary`).then(handleResponse),
+
+  fleetGetGraph: (params = {}) => {
+    const qs = new URLSearchParams(params).toString();
+    return fetch(`${API_BASE}/fleet/graph/network${qs ? '?' + qs : ''}`).then(handleResponse);
+  },
+
+  fleetGetGraphStats: () =>
+    fetch(`${API_BASE}/fleet/graph/stats`).then(handleResponse),
+
+  fleetGetPlatforms: () =>
+    fetch(`${API_BASE}/fleet/data/platforms`).then(handleResponse),
+
+  fleetGetTargets: (platform) =>
+    fetch(`${API_BASE}/fleet/data/${platform}`).then(handleResponse),
+
+  fleetGetProfile: (platform, target) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/profile`).then(handleResponse),
+
+  fleetGetPosts: (platform, target) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/posts`).then(handleResponse),
+
+  fleetGetPostDetails: (platform, target, postId) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/post/${postId}`).then(handleResponse),
+
+  fleetGetStories: (platform, target) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/stories`).then(handleResponse),
+
+  fleetGetHighlights: (platform, target) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/highlights`).then(handleResponse),
+
+  fleetGetNetwork: (platform, target, type) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/network/${type}`).then(handleResponse),
+
+  fleetAutoSyncStatus: () =>
+    fetch(`${API_BASE}/fleet/auto-sync/status`).then(handleResponse),
+
+  fleetAutoSyncTargets: () =>
+    fetch(`${API_BASE}/fleet/auto-sync/targets`).then(handleResponse),
+
+  fleetAutoSyncSetInterval: (targetKey, interval) =>
+    fetch(`${API_BASE}/fleet/auto-sync/targets/${targetKey}/interval`, { method: 'POST', headers: getHeaders(), body: JSON.stringify({ interval }) }).then(handleResponse),
+
+  fleetAutoSyncToggle: (targetKey) =>
+    fetch(`${API_BASE}/fleet/auto-sync/targets/${targetKey}/toggle`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetAutoSyncScanNow: (targetKey) =>
+    fetch(`${API_BASE}/fleet/auto-sync/targets/${targetKey}/scan-now`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetAutoSyncUpdateConfig: (data) =>
+    fetch(`${API_BASE}/fleet/auto-sync/config`, { method: 'POST', headers: getHeaders(), body: JSON.stringify(data) }).then(handleResponse),
+
+  fleetAutoSyncStart: () =>
+    fetch(`${API_BASE}/fleet/auto-sync/start`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetAutoSyncStop: () =>
+    fetch(`${API_BASE}/fleet/auto-sync/stop`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  fleetTelemetryStats: () =>
+    fetch(`${API_BASE}/fleet/telemetry/stats`).then(handleResponse),
+
+  fleetExportPDF: (params) => {
+    const qs = new URLSearchParams(params).toString();
+    return fetch(`${API_BASE}/fleet/export/pdf?${qs}`);
+  },
+
+  fleetExportGraph: (format) =>
+    fetch(`${API_BASE}/fleet/export/graph/${format}`),
+
+  // ─── Configuration Management ──────────────────────────────────────────────
+  getConfig: () =>
+    fetch(`${API_BASE}/config/all`).then(handleResponse),
+
+  getConfigSection: (section) =>
+    fetch(`${API_BASE}/config/${section}`).then(handleResponse),
+
+  updateConfig: (section, values) =>
+    fetch(`${API_BASE}/config/${section}`, { method: 'PATCH', headers: getHeaders(), body: JSON.stringify({ values }) }).then(handleResponse),
+
+  resetConfig: (section) =>
+    fetch(`${API_BASE}/config/reset/${section}`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  restartScheduler: () =>
+    fetch(`${API_BASE}/config/restart-scheduler`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  testConnection: (service) =>
+    fetch(`${API_BASE}/config/test-connection/${service}`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
+
+  getSystemInfo: () =>
+    fetch(`${API_BASE}/config/system-info`).then(handleResponse),
 };
 
 export function saveAuth(data) {

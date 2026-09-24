@@ -7,7 +7,7 @@ import sys
 import asyncio
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import JSONResponse
@@ -22,7 +22,7 @@ import config
 async def lifespan(app: FastAPI):
     """Application startup and shutdown hooks."""
     print("=" * 60)
-    print("  [+] OSINT / Trinetra Pipeline -- Starting Up")
+    print("  [+] OSINT / Social Sherlock Pipeline -- Starting Up")
     print("=" * 60)
 
     # 1. Initialize PostgreSQL tables
@@ -94,16 +94,16 @@ async def lifespan(app: FastAPI):
     # 5. Start background scheduler
     try:
         from app.scheduler import start_scheduler
-        start_scheduler(interval_minutes=60, run_immediately=True)
-        print("  [OK] Background scheduler started (crawling every 60 min)")
+        start_scheduler(interval_minutes=config.CRAWL_INTERVAL_MIN, run_immediately=True)
+        print(f"  [OK] Background scheduler started (crawling every {config.CRAWL_INTERVAL_MIN} min)")
     except Exception as e:
         print(f"  [WARN] Scheduler failed to start: {e}")
 
     # 6. Start continuous streaming daemon
     try:
         from app.services.streaming_daemon import streaming_daemon
-        await streaming_daemon.start(poll_interval_seconds=900)
-        print("  [OK] Continuous streaming daemon active (polling priority feeds every 15 min)")
+        await streaming_daemon.start(poll_interval_seconds=config.STREAMING_POLL_SEC)
+        print(f"  [OK] Continuous streaming daemon active (polling priority feeds every {config.STREAMING_POLL_SEC}s)")
     except Exception as e:
         print(f"  [WARN] Streaming daemon failed to start: {e}")
 
@@ -126,13 +126,13 @@ async def lifespan(app: FastAPI):
         stop_scheduler()
     except Exception:
         pass
-    print("\n[+] OSINT / Trinetra Pipeline -- Shutting Down")
+    print("\n[+] OSINT / Social Sherlock Pipeline -- Shutting Down")
 
 
 # ─── FastAPI App ──────────────────────────────────────────────────────────────
 
 app = FastAPI(
-    title="OSINT Intelligence Pipeline",
+    title="Social Sherlock Intelligence Pipeline",
     description="Multi-agent OSINT scraping, analysis, and predictive intelligence platform",
     version="1.0.0",
     lifespan=lifespan,
@@ -167,12 +167,29 @@ from app.chatbot.routes import router as chat_router
 from app.services.investigate import router as investigate_router
 from app.services.trends_routes import router as trends_router
 from app.services.analytics_routes import router as analytics_router
+from app.services.fleet_proxy import router as fleet_router
+from app.services.config_routes import router as config_router
 
 app.include_router(admin_router)
 app.include_router(chat_router)
 app.include_router(investigate_router)
 app.include_router(trends_router)
 app.include_router(analytics_router)
+app.include_router(fleet_router)
+app.include_router(config_router)
+
+
+# ─── Fleet WebSocket Proxy Relays ────────────────────────────────────────────
+
+from app.services.fleet_proxy import proxy_fleet_websocket, proxy_auto_sync_websocket
+
+@app.websocket("/ws/fleet/{job_id}")
+async def ws_fleet_job(websocket: WebSocket, job_id: str):
+    await proxy_fleet_websocket(websocket, job_id)
+
+@app.websocket("/ws/fleet/auto-sync")
+async def ws_fleet_sync(websocket: WebSocket):
+    await proxy_auto_sync_websocket(websocket)
 
 
 # ─── Health Check ─────────────────────────────────────────────────────────────

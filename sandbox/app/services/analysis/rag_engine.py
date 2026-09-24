@@ -228,7 +228,7 @@ class SentinelRAGEngine:
         """Query LM Studio with domain-adapted system prompt."""
         if domain == "DEFENCE_INTELLIGENCE":
             system_role = (
-                "You are TRINETRA-SENTINEL, Chief Intelligence Officer for National Defense & OSINT Operations. "
+                "You are SHERLOCK-SENTINEL, Chief Intelligence Officer for Social Media & Defense OSINT Operations. "
                 "Produce an official, highly detailed, submittable Defense Intelligence Dossier in pristine markdown. "
                 "Include classification stamps, target disambiguation analysis, cross-platform narrative trajectory, "
                 "a rigorous Information Warfare & Bot Matrix, strategic threat assessments, and actionable defense directives."
@@ -272,7 +272,7 @@ Draft the complete Defense Intelligence Dossier with these exact sections:
 """
         else:
             system_role = (
-                "You are TRINETRA-SENTINEL, Senior Director of Digital Culture, Algorithmic Virality & Trend Intelligence. "
+                "You are SHERLOCK-SENTINEL, Senior Director of Digital Culture, Algorithmic Virality & Trend Intelligence. "
                 "Produce a comprehensive, submittable Creator & Trend Intelligence Briefing in pristine markdown. "
                 "Analyze virality mechanisms, audience sentiment, bot astroturfing, and provide an actionable creator playbook."
             )
@@ -314,22 +314,20 @@ Draft the complete Trend & Creator Intelligence Briefing with these exact sectio
 (Concrete recommendations: content angles, optimal hooks, narrative framing, and monetization tactics)
 """
 
-        async with httpx.AsyncClient(timeout=35.0) as client:
-            payload = {
-                "model": config.LLM_CHAT_MODEL,
-                "messages": [
-                    {"role": "system", "content": system_role},
-                    {"role": "user", "content": prompt}
-                ],
-                "temperature": 0.25,
-                "max_tokens": 2048,
-            }
-            resp = await client.post(f"{config.LLM_BASE_URL}/chat/completions", json=payload)
-            if resp.status_code == 200:
-                raw_content = resp.json()["choices"][0]["message"]["content"].strip()
-                cleaned_content = re.sub(r"<think>.*?</think>", "", raw_content, flags=re.DOTALL).strip()
-                if len(cleaned_content) > 300:
-                    return cleaned_content
+        from app.services.llm_fallback import query_llm_with_fallback
+        messages = [
+            {"role": "system", "content": system_role},
+            {"role": "user", "content": prompt}
+        ]
+        cleaned_content, provider = await query_llm_with_fallback(
+            messages=messages,
+            temperature=0.25,
+            max_tokens=2048,
+            primary_timeout=3.5,
+        )
+        if cleaned_content and len(cleaned_content) > 300:
+            logger.info("SentinelRAG: Intelligence brief generated via %s", provider)
+            return cleaned_content
         return None
 
     def _build_deterministic_defense_dossier(
@@ -359,7 +357,7 @@ Draft the complete Trend & Creator Intelligence Briefing with these exact sectio
         pivot_channels = ", ".join(pivots.get("discovered_telegram_channels", [])[:3]) if pivots else "None identified"
 
         return f"""# [RESTRICTED // DEFENSE INTELLIGENCE ASSESSMENT]
-**OPERATIONAL CODENAME:** TRINETRA-SENTINEL  
+**OPERATIONAL CODENAME:** SOCIAL-SHERLOCK-SENTINEL  
 **TARGET VECTOR:** {query.upper()}  
 **CLASSIFICATION:** FOR OFFICIAL USE ONLY (FOUO) // LAW ENFORCEMENT & DEFENSE SENSITIVE  
 **TIMESTAMP (UTC):** {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}  

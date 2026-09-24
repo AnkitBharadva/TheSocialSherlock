@@ -469,7 +469,7 @@ export default function InvestigationVaultView() {
 <html>
 <head>
   <meta charset="utf-8"/>
-  <title>TRINETRA_DOSSIER_${targetQuery.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 32)}</title>
+  <title>SOCIAL_SHERLOCK_DOSSIER_${targetQuery.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 32)}</title>
   <style>
     @page { size: A4 portrait; margin: 18mm 18mm 20mm 18mm; }
     * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
@@ -516,7 +516,7 @@ export default function InvestigationVaultView() {
 <body>
   <div class="dossier-pdf-header">
     <div>
-      <h1 class="brand-title">TRINETRA INTELLIGENCE PLATFORM</h1>
+      <h1 class="brand-title">SOCIAL SHERLOCK INTELLIGENCE PLATFORM</h1>
       <p class="brand-sub">Sentinel Autonomous OSINT Collection &amp; Predictive Analytics</p>
     </div>
     <div class="classification-stamp">OFFICIAL DOSSIER • DECLASSIFIED</div>
@@ -550,7 +550,7 @@ export default function InvestigationVaultView() {
   </div>
 
   <div class="pdf-footer">
-    <span>TRINETRA DEFENSE INTELLIGENCE • RESTRICTED DISSEMINATION</span>
+    <span>SOCIAL SHERLOCK INTELLIGENCE • RESTRICTED DISSEMINATION</span>
     <span>CONFIDENTIAL &bull; FOR AUTHORIZED EYES ONLY</span>
   </div>
 
@@ -577,7 +577,7 @@ export default function InvestigationVaultView() {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = `TRINETRA_DOSSIER_${targetQuery.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 40)}.md`;
+    link.download = `SOCIAL_SHERLOCK_DOSSIER_${targetQuery.replace(/[^a-zA-Z0-9]/g, '_').slice(0, 40)}.md`;
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -596,7 +596,7 @@ export default function InvestigationVaultView() {
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
               <h1 className="cockpit-title-text">
-                Trinetra Intelligence Platform
+                Social Sherlock Intelligence Platform
               </h1>
               <span className="live-status-pill">
                 <span className="live-status-dot" />
@@ -935,7 +935,7 @@ export default function InvestigationVaultView() {
 
       {/* ─── TAB CONTENT ─── */}
       <div className="hud-tab-pane-anim" key={activeTab}>
-        {/* 1. TRINETRA Brief Tab */}
+        {/* 1. Social Sherlock Intelligence Brief Tab */}
         {activeTab === 'brief' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
           {/* Top Dossier Header Banner */}
@@ -968,7 +968,7 @@ export default function InvestigationVaultView() {
                   </span>
                 </div>
                 <p style={{ margin: '4px 0 0 0', fontSize: '11.5px', color: '#b0d1c6', fontFamily: 'var(--font-sans)' }}>
-                  Target Query: {inv.raw_query || query} | Classification: Official Use Only • Trinetra Synthesis
+                  Target Query: {inv.raw_query || query} | Classification: Official Use Only • Social Sherlock Synthesis
                 </p>
               </div>
             </div>
@@ -1672,7 +1672,7 @@ export default function InvestigationVaultView() {
                   <span className="hud-terminal-dot green" />
                 </div>
                 <span style={{ fontSize: '11px', color: '#1f6cc6', fontWeight: 700, marginLeft: '6px' }}>
-                  trinetra@vault-core:~# formulated-dorks
+                  sherlock@vault-core:~# formulated-dorks
                 </span>
               </div>
               <span style={{ fontSize: '10px', color: '#b0d1c6' }}>STATUS: EXECUTED &amp; HARVESTED</span>

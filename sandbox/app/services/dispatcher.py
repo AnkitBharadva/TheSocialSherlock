@@ -18,7 +18,7 @@ import config
 
 logger = logging.getLogger("trinetra.dispatcher")
 
-DISPATCHER_PROMPT = """You are TRINETRA-DISPATCH, a senior defense-grade OSINT mission planner.
+DISPATCHER_PROMPT = """You are SHERLOCK-DISPATCH, a senior social media and defense intelligence mission planner.
 Given a raw user query or intelligence prompt, analyze it and expand it into an actionable multi-platform data collection matrix.
 CRITICAL INSTRUCTION: If the raw query describes a relationship, connection, or nexus between multiple entities (e.g. "X connection with Y", "A and B nexus", "C meeting with D"), you MUST extract ALL distinct individuals or organizations as separate key_entities, and create targeted search queries for each individual entity as well as their combined nexus. NEVER drop one of the entities!
 

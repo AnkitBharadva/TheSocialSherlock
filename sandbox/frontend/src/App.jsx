@@ -34,12 +34,23 @@ import {
   FiArrowUp,
   FiArrowDown,
   FiFilter,
-  FiTrendingUp
+  FiTrendingUp,
+  FiSettings,
+  FiArchive,
+  FiShare2
 } from 'react-icons/fi';
 import { api, saveAuth, getUser, logout, isAuthenticated } from './api';
 import InvestigationVaultView from './components/InvestigationVaultView';
 import PostgresVaultExplorer from './components/PostgresVaultExplorer';
 import RealTimeTrendRadar from './components/RealTimeTrendRadar';
+import CyberCommandDashboard from './components/CyberCommandDashboard';
+import FleetStudio from './components/FleetStudio';
+import FleetDataVault from './components/FleetDataVault';
+import FleetNetworkGraph from './components/FleetNetworkGraph';
+import FleetAutoSync from './components/FleetAutoSync';
+import FleetProxyHub from './components/FleetProxyHub';
+import FleetCookiePool from './components/FleetCookiePool';
+import ConfigurationPanel from './components/ConfigurationPanel';
 
 /* ═══════════════════════════════════════════════════════════════════════════
    TRINETRA — OSINT Intelligence Platform
@@ -75,14 +86,14 @@ function LoginPage() {
         <div style={{ textAlign: 'center', marginBottom: 24 }}>
           <div style={{
             width: 56, height: 56, borderRadius: 14,
-            background: 'linear-gradient(135deg, var(--accent-cyan), var(--accent-purple))',
+            background: 'linear-gradient(135deg, var(--accent-cyan), var(--accent-blue))',
             display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 28, fontWeight: 800, color: 'white', marginBottom: 16,
-            boxShadow: '0 0 30px var(--accent-cyan-glow)',
-          }}>T</div>
+            boxShadow: '0 0 20px var(--accent-cyan-subtle)',
+          }}>S</div>
         </div>
-        <h1>TRINETRA</h1>
-        <p className="subtitle">OSINT Intelligence Platform</p>
+        <h1>SOCIAL SHERLOCK</h1>
+        <p className="subtitle">AI-Driven Social Media Intelligence</p>
         {error && <div className="error-msg">{error}</div>}
         <form onSubmit={handleLogin}>
           <div className="input-group">
@@ -462,16 +473,16 @@ function ChatPage() {
   return (
     <div className="chat-container">
       <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 16, flexShrink: 0 }}>
-        🤖 TRINETRA Intelligence Chat
+        🤖 Social Sherlock Intelligence Chat
       </h2>
 
       <div className="chat-messages" id="chatMessages">
         {messages.length === 0 && (
           <div style={{ textAlign: 'center', padding: 60, color: 'var(--text-muted)' }}>
             <div style={{ fontSize: 48, marginBottom: 16 }}>🛡️</div>
-            <h3 style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>Welcome to TRINETRA</h3>
-            <p>Ask questions about your OSINT intelligence data.</p>
-            <p style={{ fontSize: 13, marginTop: 12 }}>Try: "What threats have been detected this week?"</p>
+            <h3 style={{ color: 'var(--text-secondary)', marginBottom: 8 }}>Welcome to Social Sherlock</h3>
+            <p>Ask questions about your social intelligence data.</p>
+            <p style={{ fontSize: 13, marginTop: 12 }}>Try: "What trends have been detected across platforms?"</p>
           </div>
         )}
 
@@ -687,7 +698,7 @@ function UsersPage() {
             <FiShield size={24} />
           </div>
           <div>
-            <div className="users-header-tag">TRINETRA // ACCESS CONTROL &amp; RBAC</div>
+            <div className="users-header-tag">SOCIAL SHERLOCK // ACCESS CONTROL &amp; RBAC</div>
             <h1 className="users-header-title">Operator &amp; Personnel Directory</h1>
             <p className="users-header-subtitle">
               Manage authenticated intelligence dossiers, assign hierarchical clearance levels, and audit system authorization.
@@ -765,7 +776,7 @@ function UsersPage() {
                 <label>Official Email Address</label>
                 <input
                   type="email"
-                  placeholder="e.g. mirage@trinetra.vault"
+                  placeholder="e.g. mirage@sherlock.vault"
                   value={newEmail}
                   onChange={(e) => setNewEmail(e.target.value)}
                   required
@@ -1243,15 +1254,40 @@ function Sidebar({ collapsed, onToggle }) {
 
   const handleLogout = () => { logout(); navigate('/login'); };
 
-  const navItems = [
-    { label: 'Intelligence Vault', path: '/', icon: <FiShield size={16} /> },
-    { label: 'Real-Time Trend Radar', path: '/trends', icon: <FiTrendingUp size={16} /> },
-    { label: 'Postgres Vault Explorer', path: '/vault', icon: <FiDatabase size={16} /> },
-    { label: 'Osam ScrapeFleet GUI', externalUrl: 'http://localhost:8080', icon: <FiGlobe size={16} /> },
+  const navGroups = [
+    {
+      section: 'Command & Analytics',
+      items: [
+        { label: 'Command Center', path: '/', icon: <FiActivity size={16} /> },
+        { label: 'Investigation Vault', path: '/investigate', icon: <FiShield size={16} /> },
+        { label: 'Real-Time Trend Radar', path: '/trends', icon: <FiTrendingUp size={16} /> },
+        { label: 'Postgres Vault Explorer', path: '/vault', icon: <FiDatabase size={16} /> },
+      ]
+    },
+    {
+      section: 'Osam ScrapeFleet',
+      items: [
+        { label: 'Fleet Studio', path: '/fleet', icon: <FiRadio size={16} /> },
+        { label: 'Data Vault', path: '/fleet/vault', icon: <FiArchive size={16} /> },
+        { label: 'Network Intelligence', path: '/fleet/network', icon: <FiShare2 size={16} /> },
+        { label: 'Auto-Sync Engine', path: '/fleet/sync', icon: <FiRefreshCw size={16} /> },
+        { label: 'Proxy Hub', path: '/fleet/proxies', icon: <FiShield size={16} /> },
+        { label: 'Cookie Pool', path: '/fleet/cookies', icon: <FiKey size={16} /> },
+      ]
+    },
+    {
+      section: 'System & Control',
+      items: [
+        { label: 'System Configuration', path: '/config', icon: <FiSettings size={16} /> },
+        { label: 'Target Registry', path: '/targets', icon: <FiGlobe size={16} /> },
+        { label: 'Scan Audit Logs', path: '/scans', icon: <FiLayers size={16} /> },
+        { label: 'OSINT RAG Chat', path: '/chat', icon: <FiMessageSquare size={16} /> },
+      ]
+    }
   ];
 
   if (user?.role === 'superuser') {
-    navItems.push({ label: 'User Management', path: '/users', icon: <FiUsers size={16} /> });
+    navGroups[2].items.push({ label: 'User Management', path: '/users', icon: <FiUsers size={16} /> });
   }
 
   return (
@@ -1276,7 +1312,7 @@ function Sidebar({ collapsed, onToggle }) {
           
           {!collapsed && (
             <div className="sidebar-title-block">
-              <h1 className="sidebar-brand-name">TRINETRA</h1>
+              <h1 className="sidebar-brand-name">SOCIAL SHERLOCK</h1>
             </div>
           )}
         </Link>
@@ -1292,33 +1328,37 @@ function Sidebar({ collapsed, onToggle }) {
         </button>
       </div>
 
-      {/* Navigation Links */}
+      {/* Navigation Links Grouped */}
       <nav className="sidebar-nav">
-        {!collapsed && <div className="nav-section-label">Active Operations</div>}
-        {navItems.map(item => (
-          item.externalUrl ? (
-            <a 
-              key={item.label} 
-              href={item.externalUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="nav-link"
-              title={collapsed ? item.label : undefined}
-            >
-              <span className="nav-icon">{item.icon}</span> 
-              {!collapsed && <span>{item.label} ↗</span>}
-            </a>
-          ) : (
-            <Link 
-              key={item.path} 
-              to={item.path}
-              className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
-              title={collapsed ? item.label : undefined}
-            >
-              <span className="nav-icon">{item.icon}</span> 
-              {!collapsed && <span>{item.label}</span>}
-            </Link>
-          )
+        {navGroups.map((group, gIdx) => (
+          <div key={group.section || gIdx} style={{ marginBottom: 14 }}>
+            {!collapsed && (
+              <div
+                className="nav-section-label"
+                style={{
+                  padding: '6px 14px 4px',
+                  fontSize: 10,
+                  letterSpacing: '0.07em',
+                  color: '#64748b',
+                  textTransform: 'uppercase',
+                  fontWeight: 700
+                }}
+              >
+                {group.section}
+              </div>
+            )}
+            {group.items.map(item => (
+              <Link 
+                key={item.path} 
+                to={item.path}
+                className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
+                title={collapsed ? item.label : undefined}
+              >
+                <span className="nav-icon">{item.icon}</span> 
+                {!collapsed && <span>{item.label}</span>}
+              </Link>
+            ))}
+          </div>
         ))}
       </nav>
 
@@ -1426,13 +1466,13 @@ function ProtectedRoute({ children }) {
 // ─── App Root ────────────────────────────────────────────────────────────────
 export default function App() {
   const [collapsed, setCollapsed] = useState(() => {
-    return localStorage.getItem('trinetra_sidebar_collapsed') === 'true';
+    return (localStorage.getItem('social_sherlock_sidebar_collapsed') ?? localStorage.getItem('trinetra_sidebar_collapsed')) === 'true';
   });
 
   const toggleSidebar = () => {
     setCollapsed(prev => {
       const next = !prev;
-      localStorage.setItem('trinetra_sidebar_collapsed', String(next));
+      localStorage.setItem('social_sherlock_sidebar_collapsed', String(next));
       return next;
     });
   };
@@ -1458,11 +1498,20 @@ export default function App() {
               <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
               <div className="main-content" style={{ padding: 0 }}>
                 <Routes>
-                  <Route path="/" element={<InvestigationVaultView />} />
+                  <Route path="/" element={<CyberCommandDashboard />} />
+                  <Route path="/dashboard" element={<CyberCommandDashboard />} />
+                  <Route path="/investigate" element={<InvestigationVaultView />} />
+                  <Route path="/vault-investigation" element={<InvestigationVaultView />} />
                   <Route path="/trends" element={<RealTimeTrendRadar />} />
                   <Route path="/vault" element={<PostgresVaultExplorer />} />
                   <Route path="/database-vault" element={<PostgresVaultExplorer />} />
-                  <Route path="/dashboard" element={<DashboardPage />} />
+                  <Route path="/fleet" element={<FleetStudio />} />
+                  <Route path="/fleet/vault" element={<FleetDataVault />} />
+                  <Route path="/fleet/network" element={<FleetNetworkGraph />} />
+                  <Route path="/fleet/sync" element={<FleetAutoSync />} />
+                  <Route path="/fleet/proxies" element={<FleetProxyHub />} />
+                  <Route path="/fleet/cookies" element={<FleetCookiePool />} />
+                  <Route path="/config" element={<ConfigurationPanel />} />
                   <Route path="/targets" element={<TargetsPage />} />
                   <Route path="/scans" element={<ScansPage />} />
                   <Route path="/chat" element={<ChatPage />} />
