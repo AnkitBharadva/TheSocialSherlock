@@ -1,583 +1,569 @@
-# TRINETRA // DEFENSE-GRADE OSINT & NARRATIVE INTELLIGENCE PLATFORM
-## Technical Systems, Architecture, Algorithmic Specifications & Operational Manual
+# SOCIAL SHERLOCK // DEFENSE-GRADE CYBER OSINT & SOCIAL INTELLIGENCE PLATFORM
+## Comprehensive Technical Documentation, Architecture, Algorithmic Specifications & Systems Manual
 
 ```
-Document Version : 2.0.0-DEFENSE
-System Codename  : TRINETRA (The Third Eye) / SOCIAL SHERLOCK
-Platform Domain  : Multi-Platform Open Source Intelligence & Counter-CIB Defense
-Environment      : Local-First / Hybrid GPU / Central PostgreSQL Vault
-Last Updated     : 2026-09-20
-Classification   : Law Enforcement & Defense Analytical Grade
+Document Version : 3.0.0-ENTERPRISE
+System Codename  : SOCIAL SHERLOCK (formerly TRINETRA)
+Classification   : Law Enforcement, Strategic Intelligence & Defense Analytical Grade
+Platform Domain  : Multi-Platform Open Source Intelligence (OSINT), Counter-CIB & Narrative Trajectory
+Active Ports     : :5173 (React UI) | :8000 (FastAPI Core) | :5436 (PostgreSQL 16) | :6333 (Qdrant) | :8080 (Osam Fleet) | :1234 (LM Studio)
+Environment      : Local-First / Hybrid Hardware Acceleration / Private Enterprise Vault
+Last Updated     : September 2026
 ```
 
 ---
 
-## 1. Architectural Overview & System Mission
+## 1. Executive Overview & System Mission
 
-**Trinetra** is a local-first, multi-tier intelligence platform designed to eliminate the critical failure modes of conventional OSINT tools: **entity hallucination**, **homonym ambiguity**, **scraping anti-bot walls**, and **Coordinated Inauthentic Behavior (CIB)**.
+**Social Sherlock** is an enterprise-grade, local-first cyber open-source intelligence (OSINT), narrative verification, and predictive trajectory analysis platform. Engineered for defense analysts, strategic security teams, investigative journalists, and creator intelligence units, the platform resolves the five fatal vulnerabilities of traditional OSINT tools:
 
-The system unifies five specialized engines into a synchronized intelligence mesh:
+1. **Entity Hallucination & Drift**: Untrusted open-web LLM scraping frequently hallucinates facts, misattributes relationships, and conflates personas. Social Sherlock anchors discovery to multi-feed news wires, MinHash near-duplicate clustering, and verified bi-temporal knowledge graphs.
+2. **Homonym Ambiguity & Imposter Personas**: Digital networks are inundated with parody handles, bot impersonators, and accidental namesakes. Social Sherlock deploys an automated disambiguation gatekeeper and cross-platform verification connectors (incorporating government gazettes, PIB registries, and institutional directories).
+3. **Coordinated Inauthentic Behavior (CIB) & Astroturfing**: Malicious botnets and coordinated narrative brigades manufacture artificial consensus to manipulate public sentiment. Social Sherlock implements **Organic Credibility Weighting ($W_i$)**, **MD5 Copypasta Clustering**, and the **Astroturf Divergence Index** to mathematically filter out bot brigading.
+4. **Sarcasm & Modern Internet Vernacular Blind Spots**: Conventional sentiment engines fail on modern code-switched vernacular and praise words combined with mocking emojis. Social Sherlock incorporates **Emoji Dissonance Detection**, automated **Sarcasm Polarity Inversion**, **Hinglish/Cultural lexicons**, and **Negation Lookahead Windows**.
+5. **Static Snapshot Limitations (Lack of Temporal Forecasting)**: Standard dashboards display static engagement bars without understanding velocity or origin. Social Sherlock implements **Mathematical Inflection Changepoint Detection**, a **Cross-Platform Propagation Latency Matrix ($\Delta T$)**, and **Exponential Half-Life Decay Modeling ($t_{1/2}$)** to predict whether an emerging crisis is accelerating or dying out.
+
+---
+
+## 2. Master System Architecture & Topology
 
 ```mermaid
-flowchart TB
-    subgraph Cockpit["Tier 1: Analyst Cockpit & Operator Gate"]
-        UI["React 18 + Vite Cockpit (:5173 / :8000)"]
-        MasterUI["Master Command Center (:8500)"]
+flowchart TD
+    subgraph Data Acquisition & Egress Fleet
+        OSAM["Osam Scraper Fleet (:8080)<br/>• Stealth Headless Browsers<br/>• Multi-Persona Cookie Pool (7 Profiles)<br/>• Anti-Fingerprinting (Camoufox)"]
+        WIRES["Global Press & Wire Aggregator<br/>• RSS & Syndicated Feeds<br/>• MinHash Deduplication"]
+        DORKS["Google Dorking Engine<br/>• Unindexed PDF & Archive Discovery<br/>• Government Portals (site:gov.in)"]
+        DAEMON["Live Streaming Daemon<br/>• Continuous Ingestion Workers<br/>• Target Tracking Queue"]
     end
 
-    subgraph Orchestration["Tier 2: Orchestration & Gatekeeping"]
-        MasterEngine["SocialSherlock/master/orchestrator.py\n(Mission Coordinator)"]
-        OsamBridge["sandbox/app/scrapers/social/osam_bridge.py\n(Deep Scrape Bridge)"]
-        Disambiguator["sandbox/app/services/disambiguator.py\n(Homonym Filter & Lead Pivot)"]
+    subgraph Central Storage & Persistence Vault
+        PG[("PostgreSQL 16 Vault (:5436)<br/>• investigations & social_posts<br/>• post_comments & news_articles<br/>• demographic_profiles & graph_nodes")]
+        QDRANT[("Qdrant Vector DB (:6333)<br/>• Dense Semantic Embeddings<br/>• 384-dim all-MiniLM-L6-v2")]
+        FALKOR[("FalkorDB / Graph DB (:6379)<br/>• Louvain Communities<br/>• PageRank & Betweenness")]
+        COOKIES["Cookies/ Persona Directory<br/>• 7 Authenticated Netscape Sessions"]
     end
 
-    subgraph IntelligenceEngines["Tier 3: Specialized Intelligence Engines"]
-        NewsEngine["news_aggregator_agent (:8000)\n• MinHash Deduplication\n• Coref & Hybrid NER\n• 16-Connector OSINT Resolver\n• Bi-Temporal Knowledge Graph"]
-        OsamFleet["Osam ScrapeFleet (:8080)\n• Instagram (GraphQL / Reels / Stories)\n• X / Twitter (GraphQL Timeline)\n• Facebook (Mobile / Reactions)\n• Reddit (Atom / RSS Bypass)\n• Telegram (Web Channel Scraper)"]
-        FaiEngine["fai Extraction Engine\n• YouTube Video / Audio\n• InnerTube Community Tab\n• Multi-Tier Transcripts\n• Atomic SQLite WAL Queue"]
-        SentinelRAG["SENTINEL RAG & Swarm\n• LangGraph Multi-Agent Swarm\n• Local Qwen 3.5 LLM\n• Domain Adaptive Briefs"]
+    subgraph Analytical Intelligence Engines
+        TRENDS["Semantic Trend Radar<br/>• DBSCAN Clustering<br/>• Virality Index & India Relevance"]
+        SENTIMENT["Organic Sentiment Engine<br/>• W_i Credibility Weighting<br/>• Astroturf Divergence Index"]
+        EMOTION["Multi-Axis Emotion Engine<br/>• Emoji Dissonance & Sarcasm Inversion<br/>• Hinglish & Gen-Z Lexicons"]
+        TEMPORAL["Mathematical Temporal Engine<br/>• Inflection Changepoints<br/>• Cross-Platform Latency Matrix ΔT<br/>• Viral Momentum & Half-Life t½"]
+        DEMO["Audience Demographics Profiler<br/>• Age Brackets & Geographic Hubs<br/>• Professional Interest Verticals"]
+        GRAPH["Cytoscape Knowledge Graph Builder<br/>• Cross-Platform Bridges & KOL Nodes"]
     end
 
-    subgraph DataVault["Tier 4: Central Intelligence Vault & Storage"]
-        PG[("PostgreSQL 16 Vault (:5436)\n• investigations\n• news_articles\n• social_posts\n• post_comments\n• engagement_history\n• knowledge_nodes & edges")]
-        Qdrant[("Qdrant Vector DB (:6333)\n• 384-dim all-MiniLM-L6-v2")]
-        CookieVault["Cookies/ Persona Vault\n(7 Human Profiles)"]
-        MediaVault["Media Archival\n(output/media/ & Osam/data/)"]
+    subgraph Cognitive Layer & Analyst Interfaces
+        SENTINEL["SENTINEL Multi-Agent RAG\n• Local Qwen 3.5 (LM Studio :1234)\n• Cloud LPU Acceleration\n• Verifiable Citation Cards"]
+        SOC["Cyber Command SOC Dashboard (:5173)\n• Live Cascade Stepper\n• Momentum & Half-Life Telemetry\n• Ingestion Wire & Anomaly Log"]
+        VAULT["Investigation Vault Dossier View\n• 9 Specialized Intelligence Tabs\n• Automated PDF Dossier Export"]
     end
 
-    UI --> MasterEngine
-    UI --> OsamBridge
-    MasterUI --> MasterEngine
+    OSAM -->|Raw Telemetry| PG
+    WIRES -->|Syndicated Cables| PG
+    DORKS -->|Discovered Artifacts| PG
+    DAEMON -->|Continuous Ingestion| PG
+    COOKIES -->|Session Sync| OSAM
 
-    MasterEngine -->|Topic Query| NewsEngine
-    MasterEngine -->|Authorized Manifest| OsamFleet
+    PG -->|Post Content & Metadata| QDRANT
+    PG -->|Entities & Interactions| FALKOR
 
-    OsamBridge -->|Scrape Request| OsamFleet
-    OsamBridge -->|Direct ORM Ingestion| PG
+    PG --> TRENDS
+    PG --> SENTIMENT
+    PG --> EMOTION
+    PG --> TEMPORAL
+    PG --> DEMO
+    PG --> GRAPH
 
-    NewsEngine -->|Fact Anchor & Resolved Handles| Disambiguator
-    Disambiguator -->|Quarantine Noise / Verify Handles| PG
+    QDRANT --> SENTINEL
+    SENTIMENT --> SENTINEL
+    TEMPORAL --> SENTINEL
 
-    SentinelRAG -->|Vector Search| Qdrant
-    SentinelRAG -->|Executive Briefs| PG
-
-    CookieVault -->|Auto-Sync| OsamBridge
-    CookieVault -->|Session Leases| OsamFleet
-    FaiEngine --> MediaVault
-    OsamFleet --> MediaVault
+    SENTINEL --> VAULT
+    TRENDS --> SOC
+    TEMPORAL --> SOC
+    SENTIMENT --> SOC
+    GRAPH --> VAULT
+    DEMO --> VAULT
+    VAULT --> SOC
 ```
 
 ---
 
-## 2. Connected Subsystems & Integration Specifications
+## 3. Subsystem Directory & Codebase Map
 
-### 2.1 The Master Command Center & Operator Command Gate
-* **Path**: `SocialSherlock/master/`
-* **Entrypoint**: [master/api.py](file:///E:/social_sherlock/SocialSherlock/master/api.py) (FastAPI service listening on port `8500`)
-* **Coordinator**: [master/orchestrator.py](file:///E:/social_sherlock/SocialSherlock/master/orchestrator.py)
-* **Frontend**: [master/dashboard.html](file:///E:/social_sherlock/SocialSherlock/master/dashboard.html)
-
-#### Mission State Lifecycle
-Every intelligence mission transitions through an auditable, deterministic state machine:
-
-```
-[INIT] ──► DISCOVERING ──► STAGED_FOR_REVIEW ──► SCRAPING ──► COMPLETED
-                                │                     ▲
-                                └──[OPERATOR REJECT]──┘
-                                          │
-                                          ▼
-                                      ABORTED
-```
-
-1. **`DISCOVERING`**: The operator submits a query keyword. The Master client triggers `news_client.discover_topic()`. News articles are ingested, canonical entities identified, and candidate social media handles resolved.
-2. **`STAGED_FOR_REVIEW`**: Candidate accounts are staged into an auditable manifest file (`SocialSherlock/master/manifests/{mission_id}.json`). All scraping is strictly blocked at this stage.
-3. **`OPERATOR COMMAND GATE`**: A human intelligence analyst reviews the staged manifest via WebSockets. The analyst can:
-   - Toggle `authorized_to_scrape` for each account.
-   - Override scraping parameters (max posts, comment limit, media download, pacing).
-   - Inject custom manual target handles.
-4. **`SCRAPING`**: Upon analyst authorization (`POST /api/master/missions/{id}/execute`), the Master Orchestrator dispatches parallel jobs to the Osam ScrapeFleet (`:8080`) and streams live telemetry to the dashboard via `/ws/master/mission/{id}`.
-5. **`COMPLETED`**: Final data is aggregated, post and comment counts verified, and the manifest is marked complete.
-
----
-
-### 2.2 Sandbox Target Discovery $\longleftrightarrow$ Osam ScrapeFleet Bridge
-* **Implementation**: [sandbox/app/scrapers/social/osam_bridge.py](file:///E:/social_sherlock/sandbox/app/scrapers/social/osam_bridge.py)
-* **Cookie Synchronizer**: [sandbox/app/scrapers/social/cookie_sync.py](file:///E:/social_sherlock/sandbox/app/scrapers/social/cookie_sync.py)
-* **Invoked By**:
-  - `run_investigation_pipeline()` during automated profile discovery.
-  - `POST /api/investigate/osam-deep-scrape` via the frontend **PostgresVaultExplorer** modal.
-
-#### Execution Architecture
-1. **Cookie Ingestion**: `sync_cookies_to_osam()` inspects all 7 persona folders in `Cookies/`, detects the target platform, and copies fresh Netscape session tokens to `scrapper/Osam/cookies/<platform>/`.
-2. **Subprocess Execution**: Spawns an isolated Python CLI command:
-   ```bash
-   python -u scrapper/Osam/main.py <platform> <clean_target> -p <max_posts> -cm <max_comments> -o <scratch_dir> --concurrency 2 -m
-   ```
-   A minimum baseline of **15 to 20 posts** per target account is enforced by default.
-3. **Date Bounds Filtering**: If `year_filter` or `month_filter` is specified by the analyst, the bridge parses ISO timestamps and filters out non-qualifying posts before database insertion.
-4. **Direct PostgreSQL Vault Persistence**: Maps raw JSON outputs into SQLAlchemy ORM instances:
-   - `SocialPost`: Stores post identifier, author handle, platform, content text, media paths, current metrics (views, likes, comments, retweets).
-   - `PostComment`: Stores individual comments, author handles, timestamps, sentiment, and toxicity.
-   - `EngagementHistory`: Creates point-in-time engagement snapshots for growth curve analysis.
-5. **Artifact Sanitation**: Deletes the ephemeral scratch directory (`sandbox/output/osam_scratch/{run_id}`) while preserving downloaded media inside `sandbox/output/media/`.
-
----
-
-### 2.3 News Aggregator & Ground Truth Engine
-* **Path**: `SocialSherlock/news_aggregator_agent/`
-* **Entrypoint**: [news_aggregator_agent/api.py](file:///E:/social_sherlock/SocialSherlock/news_aggregator_agent/api.py) (FastAPI service listening on port `8000`)
-* **Pipeline Coordinator**: [news_aggregator_agent/pipeline.py](file:///E:/social_sherlock/SocialSherlock/news_aggregator_agent/pipeline.py)
-
-#### 1. Ingestion & Boilerplate Extraction
-- **RSS & NewsAPI Fetchers**: Ingests feeds from Google News RSS, PIB India, India Today, NDTV, and international syndicates.
-- **Full-Text Extraction**: Uses `trafilatura` to extract clean article body text, publish dates, and author bylines while stripping ads, sidebars, and navigation noise.
-- **Temporal Normalization**: Journalistic time expressions ("yesterday", "last Friday", "4 hours ago") are resolved into absolute UTC ISO 8601 timestamps anchored to the article publish date.
-
-#### 2. Near-Duplicate Story Clustering (MinHash / LSH)
-To eliminate duplicate wire copy (e.g. PTI or Reuters articles reprinted across dozens of portals), the engine computes a 128-permutation MinHash signature for each article:
-- Shingle size: 3-grams of normalized tokens.
-- Jaccard similarity threshold: $\ge 0.85$.
-- Articles matching existing clusters are folded into the canonical `StoryCluster`, incrementing cluster citation weight rather than duplicating downstream NLP overhead.
-
-#### 3. Coreference Resolution & Two-Tier Hybrid NER
-1. **Coreference Resolution First**: Runs `FastCoref` / SpanBERT across full text so pronouns ("he", "she", "the minister", "the suspect") are mapped back to canonical entity mentions before entity extraction.
-2. **Two-Tier Hybrid NER**:
-   - **Fast Layer**: High-throughput token-level spaCy / RoBERTa model extracting standard `PERSON`, `ORG`, `GPE`, `LOC` entities.
-   - **Specialized Layer**: Custom transformer extractor for operational categories: `LEGISLATION_BILL`, `PROTEST_EVENT`, `LEGAL_CASE`, `REGULATORY_EVENT`.
-
-#### 4. Multi-Stage Entity Linking (Retrieve-and-Rerank)
-- **Candidate Generation (Stage 1)**: BM25 lexical retrieval combined with dense embeddings over curated knowledge bases.
-- **Cross-Encoder Contextual Reranking (Stage 2)**: Reranks candidates based on biographical overlap with article text and graph-neighborhood co-occurrence priors.
-- **NIL Detection**: Low-confidence candidates are tagged `NIL` (new entity) and provisioned with a deterministic URI (`entity://person/{canonical_slug}`).
-
-#### 5. 16-Connector OSINT Handle Resolver
-Resolves verified social footprints across platforms using:
-1. `wikidata_connector.py`: SPARQL queries for official P2002 (X), P2003 (Instagram), P4264 (LinkedIn) properties.
-2. `eci_affidavit_connector.py`: Election Commission of India official candidate affidavits.
-3. `pib_directory_connector.py`: Press Information Bureau government spokesperson directories.
-4. `website_footer_parser.py`: Scrapes official website footers for verified `rel="me"` links.
-5. `dork_generator.py`: Automated search engine dorks targeting platform profiles.
-6. `deterministic_verifier.py`: Validates target profile existence and `schema.org` JSON-LD headers.
-7. `probabilistic_scorer.py`: Evaluates candidates using composite weighted scoring:
-   $$S_{match} = 0.35 \cdot S_{bio} + 0.20 \cdot S_{handle} + 0.25 \cdot S_{network} + 0.20 \cdot S_{topic}$$
-8. `loopback_verifier.py`: Bidirectional verification confirming social profile bio links back to official domain.
-9. `gmb_connector.py`: Google My Business / Knowledge Panel badge extraction.
-10. `kg_search_connector.py`: Google Knowledge Graph Search API.
-11. `social_searcher_connector.py`: Multi-platform social aggregators.
-12. `telegram_about_parser.py`: Telegram channel bio & about text parsing.
-13. `whatsapp_number_matcher.py`: Official telephone matching to `wa.me` links.
-14. `transliteration_normalizer.py`: Indic script to Latin handle normalizer.
-15. `wayback_history_tracker.py`: Historical bio and handle tracking via Internet Archive.
-16. `email_finder.py`: Regex and dork-based public email identification.
-
-#### 6. Bi-Temporal Knowledge Graph
-* Implementation: [bitemporal_graph.py](file:///E:/social_sherlock/SocialSherlock/news_aggregator_agent/graph/bitemporal_graph.py)
-* Distinguishes between **Valid Time** (when the event occurred in the real world) and **Transaction Time** (when the fact was recorded in the database).
-* Exporters: Exports to Cytoscape JSON, GraphML, D3.js JSON, and Gephi.
-
----
-
-### 2.4 Osam ScrapeFleet Engine
-* **Path**: `SocialSherlock/Osam/` & `scrapper/Osam/`
-* **Core Runner**: [Osam/main.py](file:///E:/social_sherlock/SocialSherlock/Osam/main.py)
-* **GUI Server**: [Osam/gui/server.py](file:///E:/social_sherlock/SocialSherlock/Osam/gui/server.py) (port `8080`)
-
-#### Supported Platforms & Scraping Mechanisms
-
-| Platform | Scraper Implementation | Technique / Mechanism | Extracted Data |
-| :--- | :--- | :--- | :--- |
-| **Instagram** | `scrapers/instagram.py` | GraphQL & Private REST Web APIs with `sessionid` + `x-ig-app-id` | Bios, verified badges, grid posts, carousels, Reels, full comment trees, threaded replies, stories, highlights, HD media |
-| **X (Twitter)**| `scrapers/x.py` | Web Client GraphQL Timeline APIs with `auth_token` + `ct0` + Bearer token | Profiles, timeline tweets, retweets, quote tweets, engagement metrics, media, reply chains |
-| **Facebook** | `scrapers/facebook.py` | Mobile/Touch endpoints with `c_user` + `xs` + `datr` | Public posts, reactions count, comments, image attachments, timestamps |
-| **Reddit** | `scrapers/reddit.py` | Atom/RSS endpoint parsing bypassing JSON 403 blocks | Submissions, self-text, score, upvote ratio, comment trees, author karma |
-| **Telegram** | `scrapers/telegram.py` | Public channel web preview scraping (`t.me/s/<channel>`) | Message text, view counts, forwards, attached media, ISO timestamps |
-
-#### Core Utilities
-- **Global Cookie Pool (`utils/cookie_pool.py`)**: Manages session leases across human personas. Handles rate-limit detection (HTTP 429) with automatic lease cooldown (`COOKIE_COOLDOWN_SEC = 300`) and round-robin rotation.
-- **Target Registry (`utils/target_registry.py`)**: Persistent manifest for scheduled monitoring of high-priority targets at custom intervals (`30m`, `2h`, `1d`).
-- **Media Archival (`utils/media.py`)**: Parallel asynchronous downloader for images, videos, audio, and comment attachments into structured directory trees:
-  ```
-  data/<platform>/<username>/
-  ├── profile_photo.jpg
-  ├── profile_banner.jpg
-  ├── media/
-  │   ├── <post_id>_1.jpg
-  │   └── <post_id>_2.mp4
-  └── comment_media/
-      └── <comment_id>_image.png
-  ```
-
----
-
-### 2.5 YouTube Data Extraction Pipeline (`fai`)
-* **Path**: `SocialSherlock/fai/`
-* **Architecture**: Producer-Consumer Pipeline with SQLite Atomic Locking
-* **Queue Engine**: `manifest.db` running in **SQLite WAL mode** with **`BEGIN IMMEDIATE`** transaction locking to eliminate worker race conditions.
-
-#### Pipeline Features
-1. **Producer Agent**: Discovers videos across channels, playlists, or search queries and enqueues tasks.
-2. **Consumer ThreadPool**: Parallel workers claim tasks atomically and execute extraction:
-   - Video download with configurable quality ceilings (`360p` to `4k`) and FFmpeg stream merging.
-   - Separate audio track extraction (`.mp3`, `.m4a`, `.wav`).
-   - Frame sampling (`frame_skip` parameter) for visual keyframe analysis.
-   - Multi-tier transcript engine: native captions $\to$ HTTP fallback $\to$ auto-generated captions.
-   - Complete video comment trees with parent/child reply hierarchies.
-3. **InnerTube Community Tab Engine (`src/community.py`)**:
-   - Directly paginates YouTube's internal InnerTube API using recursive continuation tokens.
-   - Extracts complete historical community posts, interactive polls (with vote counts and percentage splits), HD attached images, and threaded community comments.
-
----
-
-### 2.6 Audio Speech Recognition Pipeline (`hf`)
-* **Path**: `SocialSherlock/hf/`
-* **Script**: [hf/audio.py](file:///E:/social_sherlock/SocialSherlock/hf/audio.py)
-* **Model**: `nvidia/nemotron-3.5-asr-streaming-0.6b`
-* **Configuration**:
-  - Automatically slices audio into 15-second chunks (`chunk_length_s=15`) for constant VRAM consumption.
-  - Dedicated generation parameters for Hindi language recognition (`generate_kwargs={"language": "hindi", "max_new_tokens": 256}`).
-
----
-
-### 2.7 Sandbox Microservices & Autonomous OSINT Swarm
-* **Path**: `sandbox/`
-* **API Entrypoint**: [sandbox/main.py](file:///E:/social_sherlock/sandbox/main.py) (FastAPI on port `8000`)
-* **Frontend Cockpit**: [sandbox/frontend/](file:///E:/social_sherlock/sandbox/frontend/) (React 18 on port `5173`)
-* **Database**: PostgreSQL 16 (port `5436`) + Qdrant (port `6333`)
-
-#### LangGraph Cyclic Swarm Workflow (`sandbox/app/graph/workflow.py`)
-```mermaid
-flowchart LR
-    Scout["scout\n(Terrain Mapping)"] --> Sniper["sniper\n(Domain Filter)"]
-    Sniper --> Dispatcher["dispatch_swarm\n(Parallel Queue)"]
-    Dispatcher --> Crawl["crawl\n(Stealth Browser)"]
-    Crawl --> Classify["classify\n(Content Triage)"]
-    
-    Classify -->|HTML| ParseHTML["parse_html"]
-    Classify -->|Image| ParseOCR["parse_ocr"]
-    Classify -->|Video| ParseVideo["parse_video"]
-    
-    ParseHTML --> Normalize["normalize"]
-    ParseOCR --> Normalize
-    ParseVideo --> Normalize
-    
-    Normalize --> Store["store (PostgreSQL)"]
-    Store --> Vectorize["vectorize (Qdrant)"]
-    Vectorize --> SpiderCheck{"Recursive\nSpidering?"}
-    SpiderCheck -->|Yes| Crawl
-    SpiderCheck -->|No| EndNode["END"]
+```text
+E:\social_sherlock/
+│
+├── Cookies/                                # Netscape session persona warehouse
+│   ├── persona_1_ig.txt                   # Authenticated human session cookies
+│   ├── persona_2_x.txt                    # Active session leases for stealth fleet
+│   └── ...                                # 7 distinct human personas across platforms
+│
+├── scrapper/
+│   └── Osam/                              # High-speed stealth scraping fleet
+│       ├── gui/server.py                  # Standalone ScrapeFleet GUI (Port 8080)
+│       ├── scrapers/                      # Platform-native headless workers
+│       │   ├── twitter_scraper.py         # X / Twitter GraphQL & timeline harvester
+│       │   ├── telegram_scraper.py        # Telegram public channel web scraper
+│       │   ├── reddit_scraper.py          # Reddit JSON/RSS bypass scraper
+│       │   ├── instagram_scraper.py       # Instagram GraphQL & post extractor
+│       │   ├── facebook_scraper.py        # Facebook mobile interface scraper
+│       │   └── youtube_scraper.py         # YouTube metadata & comment extractor
+│       └── session_manager.py             # Anti-detect proxy and cookie lease rotation
+│
+├── sandbox/                               # Main application container
+│   ├── main.py                            # FastAPI application entry point & router setup
+│   ├── config.py                          # Unified system configuration & environment mapping
+│   ├── scheduler.py                       # APScheduler background tasks for trend ingestion
+│   │
+│   ├── app/
+│   │   ├── db/
+│   │   │   ├── database.py                # Async SQLAlchemy engine (PostgreSQL 16)
+│   │   │   ├── models_vault.py            # Central relational ORM database schemas
+│   │   │   └── qdrant_client.py           # Qdrant client & vector collection manager
+│   │   │
+│   │   ├── services/
+│   │   │   ├── investigate.py             # Master investigation execution pipeline
+│   │   │   ├── analytics_routes.py        # Demographics, emotion, topology, temporal APIs
+│   │   │   ├── trends_routes.py           # Real-time trend radar API routes
+│   │   │   ├── rag_routes.py              # SENTINEL RAG intelligence chat routes
+│   │   │   ├── fleet_routes.py            # Proxy routes controlling Osam fleet (:8080)
+│   │   │   ├── vault_routes.py            # PostgreSQL vault records & inspection API
+│   │   │   ├── cache_manager.py           # Investigation dossier in-memory / DB caching
+│   │   │   ├── disambiguator.py           # Homonym filter & verified entity resolver
+│   │   │   ├── streaming_daemon.py        # Continuous live tracking background daemon
+│   │   │   │
+│   │   │   ├── analysis/                  # Core analytical intelligence engines
+│   │   │   │   ├── comment_analyzer.py    # Organic credibility & astroturf detection
+│   │   │   │   ├── emotion_engine.py      # Emoji dissonance, sarcasm & Hinglish lexicon
+│   │   │   │   ├── temporal_analyzer.py   # Changepoints, latency matrix & half-life (t½)
+│   │   │   │   ├── semantic_trend_engine.py# SentenceTransformers DBSCAN trend radar
+│   │   │   │   ├── master_trend_synthesizer.py# Qwen/LPU master headline synthesizer
+│   │   │   │   ├── demographic_profiler.py# Age, geographic & interest profiling
+│   │   │   │   ├── network_topology.py    # FalkorDB PageRank & KOL centrality engine
+│   │   │   │   ├── rag_engine.py          # SENTINEL RAG executive brief synthesizer
+│   │   │   │   ├── graph_builder.py       # Cytoscape interactive graph assembler
+│   │   │   │   └── dorking_engine.py      # Google dorking queries & artifact search
+│   │   │   │
+│   │   │   └── scrapers/social/
+│   │   │       ├── osam_bridge.py         # Subprocess bridge into Osam scraper fleet
+│   │   │       ├── social_engine.py       # Direct social scraping orchestration
+│   │   │       └── authenticated_fleet.py # Multi-account session leasing manager
+│   │   │
+│   │   └── data/                          # Seed datasets, sources, and config files
+│   │       └── trend_ingestion_sources.json# Verified RSS & wire ingestion feeds
+│   │
+│   ├── frontend/                          # React 18 + Vite cyber dashboard
+│   │   ├── src/
+│   │   │   ├── App.jsx                    # Root routing, cyber theme & navigation
+│   │   │   ├── api.js                     # Unified API client for all backend endpoints
+│   │   │   ├── index.css                  # Enterprise cyber dark-mode design system
+│   │   │   └── components/
+│   │   │       ├── CyberCommandDashboard.jsx # SOC dashboard with cascade & momentum
+│   │   │       ├── InvestigationVaultView.jsx# Deep dossier view (9 analytical tabs)
+│   │   │       ├── RealTimeTrendRadar.jsx    # 360-degree real-time trend radar
+│   │   │       ├── IntelligentRAGChat.jsx    # Conversational OSINT chatbot with citations
+│   │   │       ├── CytoscapeGraph.jsx        # Interactive network topology graph
+│   │   │       ├── EmotionTimelineChart.jsx  # Recharts 5-axis emotion fluctuation
+│   │   │       ├── DemographicsView.jsx      # Age cohorts & geographic hubs
+│   │   │       └── FleetProxyManager.jsx     # Scraper fleet & account health GUI
+│   │   └── package.json
+│   │
+│   └── tests/
+│       └── test_advanced_analytics.py     # Comprehensive automated test suite
+│
+├── TECHNICAL_DOCUMENTATION.md             # This master technical specification
+└── PROJECT_DEEP_DIVE_MANUAL.md            # Operational & deep-dive manual
 ```
 
-#### Analytical Services (`sandbox/app/services/analysis/`)
-1. **Comment & Sentiment Analyzer (`comment_analyzer.py`)**:
-   - Sentiment evaluation: $-1.0$ (hostile) to $+1.0$ (positive).
-   - Toxicity scoring: $0.0$ to $1.0$.
-   - Bot suspicion heuristics: Evaluates comment frequency, username entropy, account age, and repetitive wording.
-2. **Temporal Dynamics Engine (`temporal_analyzer.py`)**:
-   - Computes comment velocity ($dC/dt$).
-   - Detects coordinated narrative surges and inorganic amplification spikes.
-3. **Topic Clusterer (`topic_clusterer.py`)**:
-   - Clusters discussions across news and social platforms into distinct thematic storylines.
-4. **Knowledge Graph Builder (`graph_builder.py`)**:
-   - Formats relational nodes (Person, Org, Location, Post, Article) and edges (POSTED_BY, MENTIONS, AFFILIATED_WITH) for Cytoscape.js.
-5. **SENTINEL Adaptive RAG Engine (`rag_engine.py`)**:
-   - Dynamically tailors executive dossiers based on query classification:
-     - **Defense & Security Intelligence**: Generates Threat Level, Target Disambiguation, Information Warfare Assessment, and Actionable Directives.
-     - **Trend & Creator Intelligence**: Generates Virality Trajectory, Influencer Seeds, Astroturfing Audit, and Engagement Curves.
+---
 
-#### Agentic Disambiguation Engine (`disambiguator.py`)
-- Filters accidental civilian namesakes and homonyms by evaluating overlap with grounded news terms.
-- Scans confirmed posts for secondary investigative leads: phone numbers, Telegram channels (`t.me/...`), cryptocurrency wallets (BTC, ETH, Solana), and secondary `@handles`.
+## 4. Central Storage Schemas & Persistence Tier
 
-#### Smart Investigation Cache (`cache_manager.py`)
-- Normalizes raw queries by stripping 60+ stopwords, lowercasing, and sorting tokens.
-- Retrieves complete pre-computed dossiers from PostgreSQL in **< 200 milliseconds** for queries within the 24-hour TTL (`CACHE_TTL_HOURS = 24`).
-- Supports an explicit `"Force Rescan"` bypass toggle in the UI.
+### 4.1 PostgreSQL 16 Relational Vault (`models_vault.py`)
+All structured data resides in PostgreSQL 16 on port `5436` under the `social_sherlock_vault` database:
+
+1. **`investigations`**:
+   - `id`: UUID (Primary Key)
+   - `raw_query`: Target query keyword or phrase
+   - `normalized_query`: Sanitized search token
+   - `status`: `INIT` | `SCRAPING` | `COMPLETED` | `FAILED`
+   - `executive_brief`: JSON (AI-generated SENTINEL brief)
+   - `sentiment_overview`: JSON (Raw vs Organic sentiment, Astroturf Divergence, Skew Type)
+   - `temporal_dynamics`: JSON (Inflection changepoints, Platform propagation matrix, Viral half-life)
+   - `emotion_timeline`: JSON (5-axis emotion progression over time)
+   - `demographic_summary`: JSON (Age cohorts, Geographic footprint, Professional verticals)
+   - `dissemination_timeline`: JSON (Wire dispatches, thematic clusters, Google Dork artifacts)
+   - `knowledge_graph_data`: JSON (Pre-computed Cytoscape nodes and edges)
+   - `created_at`, `last_scraped_at`: UTC timestamps
+
+2. **`social_posts`**:
+   - `id`: UUID (Primary Key)
+   - `investigation_id`: UUID (Foreign Key $\to$ `investigations.id` on delete CASCADE)
+   - `platform`: `x` | `telegram` | `reddit` | `instagram` | `facebook` | `youtube`
+   - `post_id`: Native platform string identifier
+   - `author_handle`, `author_name`, `author_avatar_url`: User profile metadata
+   - `post_url`: Direct hyperlink to source record
+   - `content_text`: Scraped textual payload
+   - `media_assets`: JSON array of media references
+   - `current_metrics`: JSON `{views, likes, comments, shares, upvotes}`
+   - `sentiment_score`: Float $[-1.0, +1.0]$
+   - `emotion_scores`: JSON `{sarcasm, anxiety, excitement, supportive, against}`
+   - `primary_emotion`: Dominant emotion tag
+   - `posted_at`, `scraped_at`: UTC timestamps
+
+3. **`post_comments`**:
+   - `id`: UUID (Primary Key)
+   - `investigation_id`: UUID (Foreign Key)
+   - `post_id`: UUID (Foreign Key $\to$ `social_posts.id` on delete CASCADE)
+   - `author_handle`: Commenter handle
+   - `comment_text`: Raw comment text
+   - `sentiment_score`: Float $[-1.0, +1.0]$
+   - `toxicity_score`: Float $[0.0, 1.0]$
+   - `is_bot_suspected`: Boolean (Evaluated via handle entropy, regex & repetition)
+   - `commented_at`, `scraped_at`: UTC timestamps
+
+4. **`news_articles`**:
+   - `id`: UUID (Primary Key)
+   - `investigation_id`: UUID (Foreign Key)
+   - `title`, `url`, `publisher_domain`: News wire publication metadata
+   - `published_at`, `scraped_at`: Timestamps
+   - `summary`, `full_text`: Article body
+   - `cluster_id`: String (MinHash deduplication cluster ID)
+   - `threat_score`: Float $[0.0, 1.0]$
+
+5. **`demographic_profiles`**:
+   - `id`: UUID (Primary Key)
+   - `investigation_id`: UUID (Foreign Key)
+   - `total_authors_analyzed`: Integer
+   - `age_distribution`: JSON `{ "18-24": 29, "25-34": 44, "35-44": 17, ... }`
+   - `geographic_distribution`: JSON `{ "India": 48.2, "United States": 21.5, ... }`
+   - `language_distribution`: JSON `{ "en": 62.4, "hi": 28.1, "hinglish": 9.5 }`
+   - `professional_interests`: JSON `{ "Tech & AI": 34, "Defense": 28, ... }`
+
+6. **`knowledge_nodes` & `knowledge_edges`**:
+   - Store relational entity graphs with degree, entity type, relationship labels, and edge weights.
 
 ---
 
-## 3. Database Schema & Data Models
-
-### 3.1 PostgreSQL 16 Central Intelligence Vault
-The primary data store is PostgreSQL 16 running on port `5436` with database `trinetra_db`.
-
-```mermaid
-erDiagram
-    INVESTIGATIONS ||--o{ NEWS_ARTICLES : contains
-    INVESTIGATIONS ||--o{ SOCIAL_POSTS : contains
-    INVESTIGATIONS ||--o{ KNOWLEDGE_NODES : contains
-    INVESTIGATIONS ||--o{ KNOWLEDGE_EDGES : contains
-    SOCIAL_POSTS ||--o{ POST_COMMENTS : receives
-    SOCIAL_POSTS ||--o{ ENGAGEMENT_HISTORY : tracks
-    USERS ||--o{ TARGETS : manages
-    USERS ||--o{ SCAN_RESULTS : triggers
-
-    INVESTIGATIONS {
-        uuid id PK
-        string raw_query
-        string normalized_query
-        string status
-        timestamp created_at
-        timestamp last_scraped_at
-        json executive_brief
-        json sentiment_overview
-        json temporal_dynamics
-        json dissemination_timeline
-        json knowledge_graph_data
-    }
-
-    NEWS_ARTICLES {
-        uuid id PK
-        uuid investigation_id FK
-        text title
-        text url
-        string publisher_domain
-        timestamp published_at
-        timestamp scraped_at
-        text full_text
-        text summary
-        string cluster_id
-        float threat_score
-        json extracted_quotes
-    }
-
-    SOCIAL_POSTS {
-        uuid id PK
-        uuid investigation_id FK
-        string platform
-        string post_id
-        string author_handle
-        string author_name
-        text author_avatar_url
-        text post_url
-        timestamp posted_at
-        timestamp scraped_at
-        text content_text
-        json media_assets
-        json current_metrics
-        float sentiment_score
-    }
-
-    POST_COMMENTS {
-        uuid id PK
-        uuid post_id FK
-        uuid investigation_id FK
-        string author_handle
-        timestamp commented_at
-        timestamp scraped_at
-        text comment_text
-        float sentiment_score
-        float toxicity_score
-        boolean is_bot_suspected
-        string language
-    }
-
-    ENGAGEMENT_HISTORY {
-        uuid id PK
-        uuid post_id FK
-        timestamp snapshot_at
-        int views_count
-        int likes_count
-        int comments_count
-        int shares_count
-    }
-
-    KNOWLEDGE_NODES {
-        uuid id PK
-        uuid investigation_id FK
-        string node_id
-        string label
-        string category
-        json extra_data
-        int degree
-    }
-
-    KNOWLEDGE_EDGES {
-        uuid id PK
-        uuid investigation_id FK
-        string source_node_id
-        string target_node_id
-        string relation
-        float weight
-    }
-
-    USERS {
-        uuid id PK
-        string username
-        string email
-        string hashed_password
-        string role
-        boolean is_active
-        timestamp created_at
-    }
-
-    TARGETS {
-        uuid id PK
-        string url
-        string platform
-        string label
-        boolean is_active
-        string schedule_cron
-        uuid created_by FK
-    }
-
-    SCAN_RESULTS {
-        uuid id PK
-        uuid target_id FK
-        uuid triggered_by FK
-        string status
-        text source_url
-        string platform
-        text title
-        float threat_score
-    }
-```
-
-### 3.2 Qdrant Vector Store
-- **Port**: `6333` (HTTP) / `6334` (gRPC)
-- **Collection Name**: `trinetra_intel`
-- **Vector Dimension**: 384 (Cosine distance, indexed via `all-MiniLM-L6-v2`)
-- **Payload Schema**:
-  ```json
-  {
-    "source_url": "string",
-    "platform": "string",
-    "title": "string",
-    "threat_score": 0.0,
-    "timestamp_scraped": "ISO8601",
-    "chunk_text": "string",
-    "country": "string"
-  }
-  ```
+### 4.2 Qdrant Dense Vector Store (`qdrant_client.py`)
+- **Port**: `6333`
+- **Collection Name**: `social_sherlock_vault`
+- **Vector Dimensions**: 384 dimensions (`sentence-transformers/all-MiniLM-L6-v2`)
+- **Distance Metric**: Cosine Similarity
+- **Payload Indexing**: Full text content, source URL, author handle, platform, and investigation ID.
+- **Role**: Enables sub-15ms semantic search across tens of thousands of scraped posts and press cables to fuel SENTINEL RAG intelligence briefs.
 
 ---
 
-## 4. Mathematical & Algorithmic Specifications
+## 5. Algorithmic Specifications & Mathematical Formulations
 
-### 4.1 MinHash Locality-Sensitive Hashing (Deduplication)
-For each article, text is lowercased, stripped of non-alphanumeric characters, and split into 3-character shingles $S$. The MinHash signature $h_{\min}$ across $K = 128$ hash functions is defined as:
+### 5.1 Bot-Discounted Organic Credibility Weighting & Astroturf Divergence
+Conventional sentiment analysis naively computes an unweighted arithmetic average of all comments. When a coordinated bot network floods a discussion with identical or automated praises, the reported sentiment is severely distorted.
 
-$$h_k(S) = \min_{s \in S} \left( (a_k \cdot \text{hash}(s) + b_k) \pmod P \right)$$
+Social Sherlock solves this via **Organic Credibility Weighting ($W_i$)**:
 
-where $P$ is a Mersenne prime ($2^{61}-1$), and $a_k, b_k$ are randomly chosen integers. The Jaccard similarity estimation between two articles $A$ and $B$ is:
+For each comment $i \in \{1, \dots, N\}$:
+$$W_i = \left(1.0 - P_{\text{bot}, i} \times 0.85\right) \times \left(1.0 - P_{\text{copypasta}, i} \times 0.65\right)$$
 
-$$J(A, B) \approx \frac{1}{K} \sum_{k=1}^K \mathbb{I}\left(h_k(A) = h_k(B)\right)$$
+Where:
+- $P_{\text{bot}, i} \in \{0.0, 1.0\}$ is flagged via randomized handle entropy regex (`BOT_HANDLE_REGEX = ^[a-zA-Z]+[_-]?\d{4,}$`) and comment burst frequency.
+- $P_{\text{copypasta}, i} \in \{0.0, 1.0\}$ is flagged if MD5 hash collision frequency across distinct authors exceeds 1.
 
-If $J(A, B) \ge 0.85$, $B$ is clustered into $A$.
+The system then computes **Dual Sentiment Metrics**:
+1. **Raw Sentiment**:
+   $$\text{Raw Sentiment} = \frac{1}{N} \sum_{i=1}^N s_i$$
+2. **Organic Sentiment**:
+   $$\text{Organic Sentiment} = \frac{\sum_{i=1}^N s_i \cdot W_i}{\sum_{i=1}^N W_i}$$
+3. **Astroturf Divergence Index**:
+   $$\text{Divergence} = |\text{Raw Sentiment} - \text{Organic Sentiment}|$$
 
-### 4.2 64-Bit SimHash for CIB & Copypasta Detection
-For comment text tokens $t_i$ with weights $w_i$, a 64-bit vector $V \in \mathbb{R}^{64}$ is accumulated:
-
-$$V_j = \sum_{i} w_i \cdot \begin{cases} +1 & \text{if bit } j \text{ of hash}(t_i) = 1 \\ -1 & \text{if bit } j \text{ of hash}(t_i) = 0 \end{cases}$$
-
-The SimHash fingerprint $F \in \{0, 1\}^{64}$ is obtained by:
-
-$$F_j = \begin{cases} 1 & \text{if } V_j > 0 \\ 0 & \text{otherwise} \end{cases}$$
-
-Two comments with SimHashes $F_1, F_2$ are classified as **coordinated copypasta** if:
-
-$$\text{HammingDistance}(F_1, F_2) \le 3 \quad \text{and} \quad |t_1 - t_2| < \Delta T_{\text{window}}$$
-
-### 4.3 Temporal Velocity ($dC/dt$) & Bot Surge Index
-Comment arrival rate is computed over sliding 15-minute time windows $\Delta t$:
-
-$$v(t) = \frac{C(t + \Delta t) - C(t)}{\Delta t}$$
-
-The **Bot Surge Index** $B(t)$ evaluates the co-occurrence of elevated velocity with low textual entropy and high bot suspicion ratios:
-
-$$B(t) = v(t) \cdot \left( \frac{C_{\text{bot\_suspected}}}{C_{\text{total}}} \right) \cdot \left( 1 - \frac{H_{\text{text}}}{H_{\max}} \right)$$
+**Automated Skew Classification**:
+- $\text{Raw} - \text{Organic} \ge 0.15 \implies \mathbf{PRO\_ASTROTURF\_INFLATION}$ (Automated bot brigades artificially manufacturing positive consensus).
+- $\text{Organic} - \text{Raw} \ge 0.15 \implies \mathbf{COORDINATED\_SMEAR\_CAMPAIGN}$ (Brigaded attack swarms manufacturing synthetic outrage).
+- $|\text{Raw} - \text{Organic}| < 0.15 \implies \mathbf{NATURAL\_CONSENSUS}$ (Organic community consensus with nominal noise).
 
 ---
 
-## 5. Service Port & API Reference
+### 5.2 Emoji Dissonance Detection & Automatic Sarcasm Inversion
+Sarcasm is the primary cause of sentiment misclassification on social media. Analysts frequently encounter text praising a target accompanied by mocking or irony emojis (e.g., *"What a masterclass strategy 🤡"*).
 
-### 5.1 Service Endpoints
+Social Sherlock computes the **Emoji Dissonance Vector**:
+$$\Delta = \text{Positive\_Signal}(\text{Text}) \times \text{Count}(\text{Mocking\_Emojis})$$
+Where mocking glyphs are defined by $\mathcal{E}_{\text{mock}} = \{ 🤡, 💀, 🙄, 😏, 🙃, 💅, 🧢 \}$.
 
-| Service | Port | Base URL | Primary Endpoints |
-| :--- | :---: | :--- | :--- |
-| **Sandbox API** | `8000` | `http://127.0.0.1:8000` | `POST /api/investigate`<br>`GET /api/investigate/{id}`<br>`POST /api/investigate/osam-deep-scrape`<br>`POST /api/auth/login`<br>`GET /api/targets`<br>`GET /health` |
-| **Sandbox UI** | `5173` | `http://localhost:5173` | Interactive React Cockpit (`/`, `/vault`, `/dashboard`, `/chat`, `/targets`) |
-| **Osam ScrapeFleet** | `8080` | `http://127.0.0.1:8080` | `POST /api/scrape`<br>`GET /api/jobs`<br>`GET /api/jobs/{id}`<br>`POST /api/jobs/{id}/stop`<br>`GET /api/targets`<br>`WS /ws/jobs` |
-| **Master Orchestrator** | `8500` | `http://127.0.0.1:8500` | `POST /api/master/discover`<br>`GET /api/master/missions`<br>`POST /api/master/missions/{id}/authorize`<br>`POST /api/master/missions/{id}/execute`<br>`GET /api/master/services`<br>`WS /ws/master/mission/{id}` |
-| **PostgreSQL 16 Vault** | `5436` | `localhost:5436` | Database `trinetra_db` (user `trinetra`) |
-| **Qdrant Vector DB** | `6333` | `http://localhost:6333` | REST API (`:6333`) / gRPC (`:6334`) |
+When $\text{Count}(\mathcal{E}_{\text{mock}}) > 0$:
+1. If $\text{Positive\_Signal} = (\text{Supportive} + \text{Excitement}) \ge 0.15$:
+   $$\text{Dissonance} = \min(1.0, 0.55 + \text{Count}(\mathcal{E}_{\text{mock}}) \times 0.25)$$
+   $$\text{Sarcasm} \leftarrow \max(\text{Sarcasm}, \text{Dissonance})$$
+2. **Sarcasm Polarity Inversion**:
+   When $\text{Sarcasm} \ge 0.35$, the supportive sentiment was ironic and is automatically inverted into active dissent:
+   $$\text{Against} \leftarrow \min(1.0, \text{Against} + 0.70 \cdot \text{Excitement} + 0.80 \cdot \text{Supportive})$$
+   $$\text{Supportive} \leftarrow \max(0.0, \text{Supportive} \times (1.0 - \text{Sarcasm} \times 0.85))$$
+   $$\text{Excitement} \leftarrow \max(0.0, \text{Excitement} \times (1.0 - \text{Sarcasm} \times 0.75))$$
 
 ---
 
-## 6. Hardware Profiles & Deployment Guide
+### 5.3 Negation Lookahead Window & Multilingual Hinglish Lexicon
+Regex token matching without contextual lookahead causes false positives on phrases such as *"not corrupt"*, *"never a failure"*, or *"not a jumla"*.
 
-### 6.1 Dual-Profile Hardware Matrix
+Social Sherlock enforces a **3-token Negation Lookahead Window**:
+$$\text{Tokens}_{\text{neg}} = \{ \text{"not"}, \text{"never"}, \text{"hardly"}, \text{"scarcely"}, \text{"barely"}, \text{"nahi"}, \text{"mat"}, \text{"bina"} \}$$
 
-| Component | Profile A: Development / Laptop Mode | Profile B: Defense Workstation Mode |
+If a lexicon term $w \in \mathcal{L}_{\text{against}}$ is preceded by $t \in \text{Tokens}_{\text{neg}}$ within a window of 1 to 3 words:
+- The negative term is suppressed from $\mathcal{L}_{\text{against}}$.
+- The inverted meaning is credited to $\mathcal{L}_{\text{supportive}}$ as an endorsement of integrity.
+
+**Lexicon Expansion**:
+- **Hinglish/Cultural Political Lexicon**: `bhakt`, `godi`, `pappu`, `jumla`, `darr`, `khatra`, `tabahi`, `shabaash`, `zindabad`, `andhbhakt`, `dalal`, `chamcha`, `gaddar`, `murdabad`, `farzi`.
+- **Gen-Z Social Vernacular**: `cooked`, `based`, `cringe`, `mid`, `ratio`, `L take`, `W take`, `delulu`, `glazing`, `cap`, `no cap`, `rent free`, `banger`.
+
+---
+
+### 5.4 Mathematical Inflection Changepoint Detection
+Traditional tools divide timelines into arbitrary quartiles (`total // 4`), creating artificial empty-bucket artifacts that obscure true turning points.
+
+Social Sherlock implements dynamic **Variance-Based Changepoint Detection**:
+For chronological events $e_1, \dots, e_N$ with timestamps $t_1 \le \dots \le t_N$ and sentiments $s_1, \dots, s_N$:
+
+Across candidate split indices $i \in [w, N - w]$ with sliding window $w = \max(2, \lfloor N / 4 \rfloor)$:
+1. **Arrival Velocity Jump Factor ($J_i$)**:
+   $$r_{\text{pre}} = \frac{|W_{\text{pre}}|}{\Delta t_{\text{pre}}}, \quad r_{\text{post}} = \frac{|W_{\text{post}}|}{\Delta t_{\text{post}}}, \quad J_i = \frac{\max(r_{\text{pre}}, r_{\text{post}})}{\min(r_{\text{pre}}, r_{\text{post}}) + 0.1}$$
+2. **Sentiment Mean-Shift ($|\Delta \bar{s}_i|$)**:
+   $$\Delta \bar{s}_i = \bar{s}_{\text{post}} - \bar{s}_{\text{pre}}$$
+3. **Media Diffusion Shift ($T_i$)**:
+   $$T_i = \mathbb{I}(\text{DominantType}(W_{\text{pre}}) \ne \text{DominantType}(W_{\text{post}}))$$
+4. **Inflection Score**:
+   $$\text{Score}_i = 0.40 \cdot \min(4.0, J_i - 1.0) + 1.25 \cdot |\Delta \bar{s}_i| + 0.75 \cdot T_i$$
+
+The engine extracts local peaks subject to a minimum spacing constraint $\Delta i \ge \max(2, \lfloor N / 5 \rfloor)$, delineating genuine operational milestones:
+- `VIRAL_VELOCITY_ACCELERATION`: Arrival rate surges exponentially.
+- `NEGATIVE_POLARITY_INFLECTION`: Community sentiment drops sharply into backlash.
+- `CROSS_MEDIA_DISSEMINATION`: Narrative transitions from wire reporting into social discussions.
+- `RESIDUAL_REVERBERATION`: Post-peak stabilization.
+
+---
+
+### 5.5 Cross-Platform Propagation Latency Matrix ($\Delta T$)
+To trace the patient zero of an information operation, Social Sherlock normalizes and groups events by platform category:
+$$\mathcal{P} \in \{ \text{Telegram}, \text{X (Twitter)}, \text{Reddit}, \text{Instagram}, \text{Facebook}, \text{YouTube}, \text{Press Wire / News} \}$$
+
+1. **Origin Platform Identification**:
+   $$P_{\text{origin}} = \arg\min_{P \in \mathcal{P}} \left( \min_{e \in P} t_e \right), \quad T_0 = \min_{e \in P_{\text{origin}}} t_e$$
+2. **Platform Dissemination Lag ($\Delta T$)**:
+   For each platform $P$:
+   $$\Delta T_{\text{first}}(P) = \min_{e \in P} t_e - T_0 \quad (\text{minutes / hours})$$
+   $$\Delta T_{\text{peak}}(P) = t_{\text{peak}}(P) - T_0$$
+3. **Fastest Cascade Hop**:
+   Identifies the minimum positive latency transition between consecutive platforms in the observed diffusion sequence:
+   $$\text{Hop}_{\text{fastest}} = \arg\min_{(P_a \to P_b)} \left( \Delta T(P_b) - \Delta T(P_a) \right)$$
+
+---
+
+### 5.6 Viral Momentum & Exponential Half-Life Decay Modeling ($t_{1/2}$)
+To forecast whether an intelligence incident requires emergency response or is naturally dissipating, the system models activity volume over time:
+
+1. **Windowed Arrival Velocity ($V_k$)**:
+   The observation window is partitioned into $B$ chronological buckets ($B \in [3, 8]$) with width $W$ hours:
+   $$V_k = \frac{\text{Count}_k}{W} \quad (\text{events / hour})$$
+   $$V_{\text{peak}} = \max_k V_k, \quad V_{\text{current}} = V_B, \quad V_{\text{prior}} = V_{B-1}$$
+
+2. **Momentum State Machine**:
+   - **`ACCELERATING`** ($V_{\text{current}} \ge 0.85 \cdot V_{\text{peak}}$ and $V_{\text{current}} \ge V_{\text{prior}}$):
+     Narrative is expanding. Computes exponential volume doubling time:
+     $$\lambda_{\text{growth}} = \frac{\ln(V_{\text{current}} / V_{\text{prior}})}{W}, \quad t_{\text{double}} = \frac{\ln(2)}{\lambda_{\text{growth}}}$$
+     *Urgency Level: `CRITICAL`*.
+   - **`PEAKING`** ($V_{\text{current}} \ge 0.65 \cdot V_{\text{peak}}$):
+     Dissemination has reached maximum saturation.
+     *Urgency Level: `HIGH`*.
+   - **`DECAYING`** ($V_{\text{current}} < 0.65 \cdot V_{\text{peak}}$):
+     Narrative has passed its peak. Fits exponential decay parameter $\lambda$:
+     $$N(t) = N_0 \cdot e^{-\lambda t} \implies \lambda = \frac{-\ln(V_{\text{current}} / V_{\text{peak}})}{\Delta t_{\text{decay}}}$$
+     **Narrative Half-Life ($t_{1/2}$)**:
+     $$t_{1/2} = \frac{\ln(2)}{\lambda} \quad (\text{hours})$$
+     - $t_{1/2} < 6.0\text{h} \implies \mathbf{LOW}$ (Rapid dissipation / transient flash chatter).
+     - $6.0\text{h} \le t_{1/2} \le 24.0\text{h} \implies \mathbf{NOMINAL}$ (Standard 24-hour news cycle decay).
+     - $t_{1/2} > 24.0\text{h} \implies \mathbf{ELEVATED}$ (High residual persistence / long-tail controversy).
+
+---
+
+### 5.7 Semantic Clustering & Virality Index (Trend Radar)
+- **Dense Vector Embedding**: Every social post and wire cable is mapped to a 384-dimensional vector using `all-MiniLM-L6-v2`.
+- **DBSCAN Density Clustering**: Groups semantic neighbors without requiring a predetermined cluster count ($k$):
+  $$\epsilon = 0.42, \quad \text{min\_samples} = 3$$
+- **Virality Score ($S_{\text{viral}} \in [0, 100]$)**:
+  $$S_{\text{viral}} = 0.35 \cdot V_{\text{volume\_norm}} + 0.30 \cdot A_{\text{acceleration}} + 0.20 \cdot P_{\text{cross\_platform\_count}} + 0.15 \cdot \mathbb{I}_{\text{India\_relevant}}$$
+
+---
+
+## 6. Complete API Reference Catalogue
+
+The backend exposes an asynchronous RESTful API structured under `/api`:
+
+### 6.1 Investigation & Vault Endpoints (`investigate.py` & `vault_routes.py`)
+| Method | Endpoint | Description |
 | :--- | :--- | :--- |
-| **Target GPU** | Laptop GPU (4GB VRAM) | Dedicated GPU (48GB VRAM / Dual RTX 6000 Ada) |
-| **Primary LLM** | `Qwen 3.5 9B` / `Qwen 2.5 3B` via LM Studio | `Qwen 2.5 32B-Instruct` (AWQ / exl2) via vLLM |
-| **Embeddings** | `all-MiniLM-L6-v2` (FastEmbed CPU/GPU) | `BAAI/bge-m3` (Dense 1024-dim GPU embeddings) |
-| **Audio ASR** | `faster-whisper-base` / `Nemotron 0.6B` | `faster-whisper-large-v3` (GPU concurrency: 1) |
-| **Databases** | Local Docker: PostgreSQL 16 + Qdrant | Dedicated Cluster: PostgreSQL 16 + Qdrant |
+| `POST` | `/api/investigate/` | Launch full OSINT investigation for a query string |
+| `GET` | `/api/investigate/{id}` | Retrieve comprehensive cached or vaulted dossier |
+| `GET` | `/api/investigate/status/{id}` | Poll real-time progress of an in-flight mission |
+| `GET` | `/api/vault/summary` | Aggregate counts of posts, comments, news, and platforms |
+| `GET` | `/api/vault/records` | Paginated raw record inspection across all vault tables |
 
-### 6.2 Step-by-Step System Startup
+### 6.2 Analytics & Temporal Dynamics Endpoints (`analytics_routes.py`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/analytics/temporal-dynamics/{id}` | Returns changepoint milestones, platform latency matrix, and viral half-life for an investigation |
+| `GET` | `/api/analytics/global-temporal-telemetry` | Real-time system-wide temporal telemetry & cascade metrics for Cyber Command SOC |
+| `GET` | `/api/analytics/demographics/{id}` | Anonymized audience demographics (age, geography, language, profession) |
+| `GET` | `/api/analytics/emotions-timeline/{id}` | Time-bucketed 5-axis emotion fluctuations (bucket size 1–24h) |
+| `GET` | `/api/analytics/network-topology/{id}` | FalkorDB graph metrics: PageRank, Betweenness Centrality, Louvain communities |
+| `GET` | `/api/analytics/sentiment-cascade/{topic}` | Chronological dissemination lag trace across FalkorDB nodes |
+| `GET` | `/api/analytics/daemon/status` | Current health of continuous streaming daemon |
+| `POST`| `/api/analytics/daemon/targets` | Register a new live tracking target |
 
-#### 1. Start Docker Infrastructure
-From the `sandbox/` directory:
-```bash
-docker compose up -d
+### 6.3 Real-Time Trend Radar Endpoints (`trends_routes.py`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/trends/live` | Retrieve ranked real-time semantic narrative trends |
+| `POST`| `/api/trends/trigger` | Force an immediate background trend ingestion run |
+| `GET` | `/api/trends/sources` | List all active RSS wires and social ingestion feeds |
+
+### 6.4 SENTINEL RAG Intelligence Assistant (`rag_routes.py`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `POST` | `/api/rag/chat` | Conversational RAG assistant query with dense Qdrant retrieval and verified citations |
+| `POST` | `/api/rag/brief` | Force regeneration of executive intelligence brief |
+
+### 6.5 Scraper Fleet Proxy Endpoints (`fleet_routes.py`)
+| Method | Endpoint | Description |
+| :--- | :--- | :--- |
+| `GET` | `/api/fleet/health` | Health and connectivity of Osam ScrapeFleet on port 8080 |
+| `POST`| `/api/fleet/scrape` | Trigger authenticated scrape job across selected platforms |
+| `GET` | `/api/fleet/accounts` | Inspect cookie persona leases and rate-limit cooldown status |
+
+---
+
+## 7. Frontend Command Center & User Interface
+
+The React frontend operates as a unified, zero-clutter tactical command center built with Tailwind CSS, Recharts, and Cytoscape.js:
+
 ```
-Verify containers are healthy:
-```bash
-docker ps
-# trinetra-postgres -> port 5436
-# trinetra-qdrant   -> port 6333
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│ 🛡️ SOCIAL SHERLOCK // UNIFIED CYBER COMMAND CENTER                    [DEFCON 2] [UTC] │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ [Total Records: 3,546] [Platforms: 5] [Organic: +68.4%] [KOLs: 130] [Astroturf: 8.4%] │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│ ✈️ Telegram (2)    𝕏 Twitter (544)    📸 Instagram (37)    🔴 Reddit (15)   📘 FB (12) │
+├───────────────────────────────────────────┬────────────────────────────────────────────┤
+│ ⚡ Cross-Platform Diffusion Cascade       │ 📈 Viral Momentum & Half-Life Decay (t½)   │
+│ Telegram ──(+24m)──> X ──(+1.4h)──> Reddit│ State: DECAYING // Half-Life: 10.9 hrs     │
+│ ⚡ Fastest Hop: Telegram → X (24.5m)      │ Rate: 4.2/hr (Zenith: 18.5/hr) | λ: 0.0559 │
+├───────────────────────────────────────────┼────────────────────────────────────────────┤
+│ 🔥 Emerging Narrative Vectors (Radar)     │ 📊 24h Sentiment Fluctuation & Emotion     │
+│ 1. Digital Data Protection (Virality: 92) │ Area metric tracking positive vs negative  │
+│ 2. Semiconductor Fab Hub (Virality: 84)   │ 5-Axis Nuance: Supportive/Sarcasm/Anxiety  │
+├───────────────────────────────────────────┴────────────────────────────────────────────┤
+│ 👥 Audience Demographics & Geographic Hubs │ 🌐 Key Opinion Leaders (KOL) & Bridges    │
+│ Age Cohorts: 18-24 (29%), 25-34 (44%)     │ Top Centrality: @JournoMirror (0.94)       │
+├───────────────────────────────────────────┴────────────────────────────────────────────┤
+│ 📡 Live Intercepted Intelligence Stream & IOC Anomaly Log                              │
+│ [X] 14:22 UTC @TechJourno: Regulatory compliance draft circulated...      THREAT: 0.72 │
+│ [TELEGRAM] 14:18 UTC @IntelWire: Leaked memo confirms timeline...         THREAT: 0.85 │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-#### 2. Launch Master Orchestrator Stack
-Using conda environment `tri`:
-```bash
-conda activate tri
-python launch_trinetra.py
-```
-This starts:
-- News Aggregator Engine (`http://127.0.0.1:8000`)
-- Osam ScrapeFleet GUI (`http://127.0.0.1:8080`)
-- Master Command Center (`http://127.0.0.1:8500`)
+### Specialized Views:
+1. **Cyber Command SOC Dashboard (`/`)**: High-level operational command room with live cascade stepper, half-life indicators, trend radar feed, and real-time wire.
+2. **Investigation Vault Dossier (`/vault`)**: In-depth target investigation containing **9 specialized analytical tabs**:
+   - `Executive Brief`: Threat level, bot ratio, organic de-biased sentiment progress bar, and downloadable executive PDF report.
+   - `Topic Clusters`: Thematic clusters identified via MinHash and semantic similarity.
+   - `Dorks & Artifacts`: Automated Google Dork queries and discovered unindexed PDFs/memos.
+   - `Timeline & Velocity`: Variance changepoints, cross-platform latency matrix, and chronological event stream.
+   - `Emotion Timeline`: Time-bucketed fluctuations of sarcasm, excitement, anxiety, supportive, and against sentiments.
+   - `Audience Demographics`: Age distribution bar chart, geographic footprint, and professional verticals.
+   - `Knowledge Graph`: Interactive Cytoscape network graph rendering entities, relations, and KOL bridges.
+   - `News Wire`: Deduplicated syndicated press reports.
+   - `Social Feed`: Multi-platform post inspector with search and platform filtering.
+3. **Real-Time Trend Radar (`/trends`)**: Categorized viral narrative cards with India relevance filters and virality scores.
+4. **Intelligent RAG Assistant (`/chat`)**: Multi-agent chat interface with direct Qdrant vector retrieval and verified source citation links.
+5. **Fleet Proxy Manager (`/fleet`)**: Scraper node status, account leases, and anti-detect proxy health.
 
-#### 3. Launch Sandbox Backend & Cockpit
-In terminal 1 (Backend):
+---
+
+## 8. Osam Scraper Fleet & Anti-Detect System
+
+The scraper fleet located in `scrapper/Osam/` provides automated, authenticated data extraction without requiring commercial API keys:
+
+- **Stealth Browser Automation**: Uses Camoufox and Playwright with custom canvas, WebGL, and TLS fingerprint randomization.
+- **Persona Cookie Pool (`Cookies/`)**: Houses 7 distinct human Netscape cookie profiles (`.txt`).
+- **Autonomous Session Leases**: Sessions are leased to worker nodes and automatically placed on cooldown upon encountering rate limits or HTTP 429 responses.
+- **Osam GUI Server (`scrapper/Osam/gui/server.py`)**: Dedicated FastAPI service on port `8080` providing real-time worker monitoring and direct job dispatching.
+- **Direct PostgreSQL Ingestion (`osam_bridge.py`)**: Scraped payloads are converted to SQLAlchemy models and committed directly to the central PostgreSQL database.
+
+---
+
+## 9. Verification & Quality Assurance Suite
+
+Social Sherlock includes an automated test suite verifying all mathematical and analytical formulas:
+
+### Test Execution:
 ```bash
-conda activate tri
-cd sandbox
-python main.py
+conda run -n tri python tests/test_advanced_analytics.py
 ```
 
-In terminal 2 (Frontend):
+### Output:
+```text
+✓ Emoji Dissonance & Sarcasm Inversion passed
+✓ Hinglish Lexicon & Negation Lookahead passed
+✓ Organic Credibility Weighting & Astroturf Divergence passed
+✓ Temporal Dynamics, Cross-Platform Latency Matrix & Changepoints passed
+
+========================================================
+ALL ADVANCED ANALYTICS TESTS PASSED WITH 100% PRECISION!
+========================================================
+```
+
+### Frontend Production Build Verification:
 ```bash
 cd sandbox/frontend
+npm run build
+```
+Output:
+```text
+✓ 2216 modules transformed.
+dist/index.html                     0.91 kB │ gzip:   0.47 kB
+dist/assets/index-Ctf0vbim.css     65.04 kB │ gzip:  11.99 kB
+dist/assets/index-CaiPJbS9.js   1,407.47 kB │ gzip: 389.76 kB
+✓ built in 7.76s
+```
+
+---
+
+## 10. Operations & Deployment Quickstart
+
+### 1. Infrastructure Services
+Ensure prerequisite services are running:
+- **PostgreSQL 16**: Port `5436`
+- **Qdrant**: Port `6333`
+- **LM Studio** (Local Qwen 3.5): Port `1234` (or configure Cloud LPU inference in `sandbox/.env`)
+
+### 2. Launch Backend API
+```bash
+cd E:\social_sherlock\sandbox
+conda run -n tri uvicorn main:app --host 0.0.0.0 --port 8000 --reload
+```
+*API documentation: `http://localhost:8000/docs`*
+
+### 3. Launch Frontend Dashboard
+```bash
+cd E:\social_sherlock\sandbox\frontend
 npm run dev
 ```
+*Access SOC Console: `http://localhost:5173`*
 
-Open `http://localhost:5173` in your browser. Default superuser credentials: `admin` / `admin123`.
-
----
-
-## 7. Verification & Health Diagnostic Commands
-
-Validate system health and integration bridges:
-
+### 4. Launch ScrapeFleet GUI (Optional)
 ```bash
-# 1. Verify Osam Bridge, Cookie Sync & PostgreSQL Live Vault
-conda run -n tri python sandbox/scratch/test_osam_bridge.py
-
-# 2. Run Master Orchestrator Unit Tests
-conda run -n tri pytest SocialSherlock/master/tests/test_master.py
-
-# 3. Run YouTube Fai Pipeline Unit Tests
-conda run -n tri pytest SocialSherlock/fai/tests/
-
-# 4. Run Bi-Temporal Knowledge Graph Tests
-conda run -n tri pytest SocialSherlock/news_aggregator_agent/tests/test_bitemporal_graph.py -o pythonpath=SocialSherlock
-
-# 5. Check Service Mesh Connectivity
-curl http://127.0.0.1:8500/api/master/services
+cd E:\social_sherlock\scrapper\Osam
+conda run -n tri python gui/server.py
 ```
-
----
-*Technical Documentation compiled for Trinetra / Social Sherlock. All schemas, formulas, and integration code paths verified against repository source code.*
+*Access Fleet GUI: `http://localhost:8080`*

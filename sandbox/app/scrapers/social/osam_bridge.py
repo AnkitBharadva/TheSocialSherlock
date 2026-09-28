@@ -210,6 +210,10 @@ class OsamBridge:
                                 posts_by_id[pid]["comments"] = p_data["comments"]
                             if p_data.get("engagement") and (p_data["engagement"].get("like_count") or p_data["engagement"].get("comment_count")):
                                 posts_by_id[pid]["engagement"] = p_data["engagement"]
+                            # Only enrich caption if it's not a dummy placeholder
+                            det_caption = p_data.get("caption")
+                            if det_caption and not det_caption.startswith(f"Tweet {pid}"):
+                                posts_by_id[pid]["caption"] = det_caption
                         else:
                             posts_by_id[pid] = p_data
             except Exception as ex:
@@ -347,7 +351,8 @@ class OsamBridge:
 
                 # Resolve author for hashtag vs profile
                 post_author = (
-                    post_item.get("author")
+                    post_item.get("author_username")
+                    or post_item.get("author")
                     or post_item.get("author_handle")
                     or post_item.get("screen_name")
                 )
@@ -357,11 +362,19 @@ class OsamBridge:
                         post_author = f"@{m_auth.group(1)}"
 
                 if not post_author:
-                    post_author = f"#{clean_target}" if (is_search_mode and is_explicit_ht) else f"@{clean_target}"
+                    if is_search_mode:
+                        post_author = f"#{clean_target}" if is_explicit_ht else f"Search: {clean_target}"
+                    else:
+                        post_author = f"@{clean_target}"
 
-                if not post_author.startswith(("@", "#")):
+                if not post_author.startswith(("@", "#", "Search:")):
                     post_author = f"@{post_author}"
-                post_author_name = post_item.get("author_name") or author_full_name or clean_target
+                post_author_name = (
+                    post_item.get("author_name")
+                    or (post_author if post_author and not post_author.startswith("@") else None)
+                    or author_full_name
+                    or clean_target
+                )
 
                 # Check if post already exists in PostgreSQL
                 stmt = select(SocialPost).where(
@@ -408,21 +421,6 @@ class OsamBridge:
                     session.add(post_row)
                     await session.flush()
 
-                saved_posts.append({
-                    "post_id": pid,
-                    "platform": plat_lower,
-                    "author": post_author,
-                    "author_name": post_author_name,
-                    "url": p_url,
-                    "posted_at": dt.isoformat() if dt else None,
-                    "metrics": metrics,
-                    "content": content_text,
-                    "snippet": content_text[:140] if content_text else "",
-                    "sentiment": p_sentiment,
-                    "emotion_scores": emo["emotion_scores"],
-                    "primary_emotion": emo["primary_emotion"],
-                })
-
                 # Persist engagement snapshot
                 eng_history = EngagementHistory(
                     post_id=post_row.id,
@@ -436,6 +434,7 @@ class OsamBridge:
 
                 # Persist comments for this post
                 comments_raw = post_item.get("comments") or []
+                post_comments_list = []
                 for c in comments_raw:
                     c_user = c.get("username") or c.get("author_handle") or "anonymous"
                     c_text = c.get("text") or c.get("comment_text") or ""
@@ -458,6 +457,40 @@ class OsamBridge:
                     )
                     session.add(comm_row)
                     saved_comments_count += 1
+                    post_comments_list.append({
+                        "author_handle": f"@{c_user.lstrip('@')}",
+                        "comment_text": c_text,
+                        "commented_at": c_date.isoformat() if c_date else None,
+                        "sentiment_score": c_sentiment,
+                        "emotion_scores": c_emo["emotion_scores"],
+                        "primary_emotion": c_emo["primary_emotion"],
+                    })
+
+                saved_posts.append({
+                    "post_id": pid,
+                    "platform": plat_lower,
+                    "author": post_author,
+                    "author_handle": post_author,
+                    "author_name": post_author_name,
+                    "author_avatar_url": author_avatar,
+                    "url": p_url,
+                    "post_url": p_url,
+                    "posted_at": dt.isoformat() if dt else None,
+                    "metrics": metrics,
+                    "current_metrics": metrics,
+                    "content": content_text,
+                    "content_text": content_text,
+                    "snippet": content_text[:140] if content_text else "",
+                    "sentiment": p_sentiment,
+                    "sentiment_score": p_sentiment,
+                    "emotion_scores": emo["emotion_scores"],
+                    "primary_emotion": emo["primary_emotion"],
+                    "media_assets": media_assets,
+                    "comments": post_comments_list,
+                    "is_target_profile_post": True,
+                    "disambiguation_status": "OFFICIAL_TARGET_POST",
+                    "relevance_confidence": 1.0,
+                })
 
             # Commit all changes directly to PostgreSQL
             await session.commit()

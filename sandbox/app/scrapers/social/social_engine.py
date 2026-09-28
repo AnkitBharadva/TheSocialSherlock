@@ -238,64 +238,94 @@ class SocialScraperEngine:
 
         logger.info(f"Social fleet dispatching for entities/queries: {primary_queries}")
 
-        # 1. Reddit Ingestion
-        for q in primary_queries[:3]:
-            r_posts = await self.scrape_reddit_rss(
-                query=q,
-                subreddits=subreddits,
-                max_posts=max_posts_per_source,
-                fetch_comments=True,
-            )
-            for p in r_posts:
-                if p["post_id"] not in seen_ids:
-                    seen_ids.add(p["post_id"])
-                    all_posts.append(p)
-
-        # 2. X (Twitter) Ingestion
+        # Concurrently harvest from all social platforms using asyncio.gather
         from app.scrapers.social.authenticated_fleet import x_scraper, instagram_scraper, facebook_scraper
-        x_queries = (x_hashtags or []) + primary_queries
-        for xq in x_queries[:3]:
+
+        async def _harvest_reddit() -> List[Dict[str, Any]]:
+            res = []
+            for q in primary_queries[:3]:
+                try:
+                    r_posts = await self.scrape_reddit_rss(
+                        query=q,
+                        subreddits=subreddits,
+                        max_posts=max_posts_per_source,
+                        fetch_comments=True,
+                    )
+                    res.extend(r_posts)
+                except Exception as exc:
+                    logger.debug(f"Reddit query '{q}' error: {exc}")
+            return res
+
+        async def _harvest_x() -> List[Dict[str, Any]]:
+            res = []
             try:
-                x_posts = await x_scraper.search_tweets(xq, max_tweets=max_posts_per_source)
-                for xp in x_posts:
-                    if xp["post_id"] not in seen_ids:
-                        seen_ids.add(xp["post_id"])
-                        all_posts.append(xp)
+                x_queries = (x_hashtags or []) + primary_queries
+                for xq in x_queries[:3]:
+                    try:
+                        x_posts = await x_scraper.search_tweets(xq, max_tweets=max_posts_per_source)
+                        res.extend(x_posts)
+                    except Exception as exc:
+                        logger.debug(f"X query '{xq}' error: {exc}")
             except Exception as exc:
                 logger.debug(f"X scraping skipped or failed: {exc}")
+            return res
 
-        # 3. Instagram Ingestion
-        for igq in primary_queries[:3]:
+        async def _harvest_instagram() -> List[Dict[str, Any]]:
+            res = []
             try:
-                ig_posts = await instagram_scraper.search_posts(igq, max_posts=max_posts_per_source)
-                for ip in ig_posts:
-                    if ip["post_id"] not in seen_ids:
-                        seen_ids.add(ip["post_id"])
-                        all_posts.append(ip)
+                for igq in primary_queries[:3]:
+                    try:
+                        ig_posts = await instagram_scraper.search_posts(igq, max_posts=max_posts_per_source)
+                        res.extend(ig_posts)
+                    except Exception as exc:
+                        logger.debug(f"Instagram query '{igq}' error: {exc}")
             except Exception as exc:
                 logger.debug(f"Instagram scraping skipped or failed: {exc}")
+            return res
 
-        # 4. Telegram Ingestion (Public channels and broadcast dorks)
-        for tgq in primary_queries[:3]:
+        async def _harvest_telegram() -> List[Dict[str, Any]]:
+            res = []
             try:
-                tg_posts = await self.scrape_telegram_public(tgq, max_posts=max_posts_per_source)
-                for tp in tg_posts:
-                    if tp["post_id"] not in seen_ids:
-                        seen_ids.add(tp["post_id"])
-                        all_posts.append(tp)
+                for tgq in primary_queries[:3]:
+                    try:
+                        tg_posts = await self.scrape_telegram_public(tgq, max_posts=max_posts_per_source)
+                        res.extend(tg_posts)
+                    except Exception as exc:
+                        logger.debug(f"Telegram query '{tgq}' error: {exc}")
             except Exception as exc:
                 logger.debug(f"Telegram scraping skipped or failed: {exc}")
+            return res
 
-        # 5. Facebook Ingestion
-        for fbq in primary_queries[:1]:
+        async def _harvest_facebook() -> List[Dict[str, Any]]:
+            res = []
             try:
-                fb_posts = await facebook_scraper.search_posts(fbq, max_posts=max_posts_per_source)
-                for fp in fb_posts:
-                    if fp["post_id"] not in seen_ids:
-                        seen_ids.add(fp["post_id"])
-                        all_posts.append(fp)
+                for fbq in primary_queries[:1]:
+                    try:
+                        fb_posts = await facebook_scraper.search_posts(fbq, max_posts=max_posts_per_source)
+                        res.extend(fb_posts)
+                    except Exception as exc:
+                        logger.debug(f"Facebook query '{fbq}' error: {exc}")
             except Exception as exc:
                 logger.debug(f"Facebook scraping skipped or failed: {exc}")
+            return res
+
+        # Launch all 5 social platforms in parallel
+        platform_batches = await asyncio.gather(
+            _harvest_reddit(),
+            _harvest_x(),
+            _harvest_instagram(),
+            _harvest_telegram(),
+            _harvest_facebook(),
+            return_exceptions=True
+        )
+
+        for batch in platform_batches:
+            if isinstance(batch, list):
+                for p in batch:
+                    pid = p.get("post_id")
+                    if pid and pid not in seen_ids:
+                        seen_ids.add(pid)
+                        all_posts.append(p)
 
         # Final Relevance Verification: discard posts with zero overlap with any primary query term
         filtered_posts: List[Dict[str, Any]] = []

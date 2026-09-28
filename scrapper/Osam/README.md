@@ -119,9 +119,13 @@ playwright install chromium
 
 ### 2. Launch Web Command Center
 ```bash
+# Standalone mode:
 python -m gui
+
+# Paired with Social Sherlock Backend (avoids port 8000 conflict):
+python -m gui --port 8080
 ```
-Open **[http://127.0.0.1:8000](http://127.0.0.1:8000)** in your browser to access the Stitch-powered Cyber OSINT interface.
+Open **[http://127.0.0.1:8080](http://127.0.0.1:8080)** (or `8000` in standalone) in your browser to access the Stitch-powered Cyber OSINT interface.
 
 ### 3. CLI Scraping Commands
 ```bash

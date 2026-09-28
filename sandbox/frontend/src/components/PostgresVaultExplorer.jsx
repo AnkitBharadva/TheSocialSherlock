@@ -33,9 +33,12 @@ import {
   FiZap,
   FiCalendar,
   FiHash,
-  FiDownload
+  FiDownload,
+  FiHeart,
+  FiImage
 } from 'react-icons/fi';
 import { api } from '../api';
+import PostDossierModal from './PostDossierModal';
 
 function formatTimestamp(isoStr) {
   if (!isoStr) return '—';
@@ -144,6 +147,7 @@ export default function PostgresVaultExplorer() {
 
   // Inspection drawer state
   const [inspectingItem, setInspectingItem] = useState(null);
+  const [inspectingPost, setInspectingPost] = useState(null);
   const [copiedField, setCopiedField] = useState(null);
 
   // Osam Deep Scrape Modal State
@@ -542,11 +546,18 @@ export default function PostgresVaultExplorer() {
               <div className="vault-grid-cards">
                 {records.map((post) => {
                   const platConf = PLATFORM_CONFIG[post.platform?.toLowerCase()] || PLATFORM_CONFIG.reddit;
+                  const likesCount = post.likes_count ?? post.current_metrics?.likes ?? post.current_metrics?.upvotes ?? 0;
+                  const commentsCount = post.comments_count ?? post.current_metrics?.comments ?? 0;
+                  const sharesCount = post.shares_count ?? post.current_metrics?.shares ?? post.current_metrics?.retweets ?? 0;
+                  const viewsCount = post.views_count ?? post.current_metrics?.views ?? 0;
+                  const hasMedia = Boolean(post.media_assets && post.media_assets.length > 0);
+
                   return (
                     <div
                       key={post.id}
                       className="vault-social-card"
-                      onClick={() => setInspectingItem({ type: 'social_post', data: post })}
+                      onClick={() => setInspectingPost(post)}
+                      style={{ cursor: 'pointer' }}
                     >
                       <div className="card-top-row">
                         <div
@@ -597,15 +608,102 @@ export default function PostgresVaultExplorer() {
                         {post.content_text || 'No post text available.'}
                       </div>
 
-                      <div className="card-metrics-footer">
-                        <div className="metric-chip" title="Engagement Views / Upvotes">
-                          <FiThumbsUp size={11} />
-                          <span>{post.current_metrics?.upvotes ?? post.current_metrics?.views ?? 0}</span>
+                      {/* Media Thumbnails Strip if media assets scraped */}
+                      {hasMedia && (
+                        <div
+                          style={{
+                            display: 'flex',
+                            gap: '6px',
+                            overflowX: 'auto',
+                            padding: '6px 0',
+                            marginBottom: '6px',
+                          }}
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {post.media_assets.slice(0, 3).map((m, mIdx) => {
+                            const mUrl = typeof m === 'string' ? m : (m.url || m.local_path || '');
+                            return (
+                              <div
+                                key={mIdx}
+                                style={{
+                                  width: '54px',
+                                  height: '40px',
+                                  borderRadius: '4px',
+                                  overflow: 'hidden',
+                                  backgroundColor: '#0a0e1a',
+                                  border: '1px solid rgba(255, 255, 255, 0.1)',
+                                  flexShrink: 0,
+                                }}
+                              >
+                                <img
+                                  src={mUrl}
+                                  alt="Asset"
+                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                                />
+                              </div>
+                            );
+                          })}
+                          {post.media_assets.length > 3 && (
+                            <div
+                              style={{
+                                width: '40px',
+                                height: '40px',
+                                borderRadius: '4px',
+                                backgroundColor: 'rgba(255,255,255,0.06)',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                fontSize: '10px',
+                                color: '#b0d1c6',
+                                fontFamily: 'var(--font-mono)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              +{post.media_assets.length - 3}
+                            </div>
+                          )}
                         </div>
-                        <div className="metric-chip" title="Comments Count">
-                          <FiMessageSquare size={11} />
-                          <span>{post.current_metrics?.comments ?? 0}</span>
+                      )}
+
+                      <div className="card-metrics-footer" style={{ flexWrap: 'wrap', gap: '6px' }}>
+                        {/* Likers Count Chip */}
+                        <div
+                          className="metric-chip"
+                          title="Likers & Upvotes Count"
+                          style={{ backgroundColor: 'rgba(236, 72, 153, 0.1)', borderColor: 'rgba(236, 72, 153, 0.3)', color: '#ec4899' }}
+                        >
+                          <FiHeart size={11} color="#ec4899" />
+                          <span style={{ fontWeight: 700 }}>{likesCount.toLocaleString()}</span>
                         </div>
+
+                        {/* Comments Count Chip */}
+                        <div
+                          className="metric-chip"
+                          title="Comments Count"
+                          style={{ backgroundColor: 'rgba(56, 189, 248, 0.1)', borderColor: 'rgba(56, 189, 248, 0.3)', color: '#38bdf8' }}
+                        >
+                          <FiMessageSquare size={11} color="#38bdf8" />
+                          <span style={{ fontWeight: 700 }}>{commentsCount.toLocaleString()}</span>
+                        </div>
+
+                        {/* Shares / Retweets */}
+                        {sharesCount > 0 && (
+                          <div className="metric-chip" title="Shares / Retweets">
+                            <FiShare2 size={11} />
+                            <span>{sharesCount.toLocaleString()}</span>
+                          </div>
+                        )}
+
+                        {/* Views */}
+                        {viewsCount > 0 && (
+                          <div className="metric-chip" title="Views">
+                            <FiEye size={11} />
+                            <span>{viewsCount.toLocaleString()}</span>
+                          </div>
+                        )}
+
+                        {/* Sentiment Chip */}
                         {post.sentiment_score !== null && post.sentiment_score !== undefined && (
                           <div
                             className={`sentiment-chip ${
@@ -617,11 +715,40 @@ export default function PostgresVaultExplorer() {
                             }`}
                           >
                             <span>
-                              {post.sentiment_score > 0.1 ? 'Positive' : post.sentiment_score < -0.1 ? 'Negative' : 'Neutral'} (
+                              {post.sentiment_score > 0.1 ? 'Pos' : post.sentiment_score < -0.1 ? 'Neg' : 'Neu'} (
                               {post.sentiment_score.toFixed(2)})
                             </span>
                           </div>
                         )}
+
+                        {/* Deep Thread Inspector Button */}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setInspectingPost(post);
+                          }}
+                          style={{
+                            marginLeft: 'auto',
+                            backgroundColor: 'rgba(56, 189, 248, 0.14)',
+                            border: '1px solid rgba(56, 189, 248, 0.45)',
+                            color: '#38bdf8',
+                            borderRadius: '5px',
+                            padding: '3px 8px',
+                            fontSize: '10.5px',
+                            fontFamily: 'var(--font-mono)',
+                            fontWeight: 700,
+                            cursor: 'pointer',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '4px',
+                          }}
+                          title="Open full comment thread, likers list, media gallery, and metrics"
+                        >
+                          <span>Thread & Likers</span>
+                          <FiMessageSquare size={10} />
+                        </button>
+
                         {post.post_url && (
                           <a
                             href={post.post_url}
@@ -926,8 +1053,27 @@ export default function PostgresVaultExplorer() {
         )}
       </div>
 
-      {/* ─── Cyber Record Inspector Drawer (Modal) ───────────────────────── */}
-      {inspectingItem && (
+      {/* ─── Cyber Post Intelligence Dossier Modal (Dedicated) ─────────── */}
+      {inspectingPost && (
+        <PostDossierModal
+          postId={inspectingPost.id}
+          initialPost={inspectingPost}
+          onClose={() => setInspectingPost(null)}
+          onOpenOsam={(handle, plat) => openOsamForAuthor(handle, plat)}
+        />
+      )}
+
+      {inspectingItem && inspectingItem.type === 'social_post' && (
+        <PostDossierModal
+          postId={inspectingItem.data.id}
+          initialPost={inspectingItem.data}
+          onClose={() => setInspectingItem(null)}
+          onOpenOsam={(handle, plat) => openOsamForAuthor(handle, plat)}
+        />
+      )}
+
+      {/* ─── Cyber Record Inspector Drawer (Other Entities) ─────────────── */}
+      {inspectingItem && inspectingItem.type !== 'social_post' && (
         <div className="vault-modal-overlay" onClick={() => setInspectingItem(null)}>
           <div className="vault-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="modal-header">
@@ -957,62 +1103,6 @@ export default function PostgresVaultExplorer() {
             </div>
 
             <div className="modal-body-content">
-              {/* Formatted Inspector Details */}
-              {inspectingItem.type === 'social_post' && (
-                <div className="inspector-fields-grid">
-                  <div className="inspector-field">
-                    <div className="field-label">Platform</div>
-                    <div className="field-val">
-                      <span className="publisher-badge">{inspectingItem.data.platform?.toUpperCase()}</span>
-                    </div>
-                  </div>
-                  <div className="inspector-field">
-                    <div className="field-label">Post Category</div>
-                    <div className="field-val">
-                      {Boolean(inspectingItem.data.current_metrics?.post_type === 'target_account' || inspectingItem.data.current_metrics?.is_target_profile_post) ? (
-                        <span className="target-account-badge">🎯 TARGET PROFILE POST</span>
-                      ) : (
-                        <span className="inv-status-chip blue">COMMUNITY INTERCEPT</span>
-                      )}
-                    </div>
-                  </div>
-                  <div className="inspector-field">
-                    <div className="field-label">Author Handle</div>
-                    <div className="field-val cyan">{inspectingItem.data.author_handle}</div>
-                  </div>
-                  <div className="inspector-field">
-                    <div className="field-label">Author Name</div>
-                    <div className="field-val">{inspectingItem.data.author_name || '—'}</div>
-                  </div>
-                  <div className="inspector-field">
-                    <div className="field-label">Posted Timestamp</div>
-                    <div className="field-val">{formatTimestamp(inspectingItem.data.posted_at)}</div>
-                  </div>
-                  <div className="inspector-field full-width">
-                    <div className="field-label">Content Text</div>
-                    <div className="field-val-block">{inspectingItem.data.content_text}</div>
-                  </div>
-                  <div className="inspector-field full-width">
-                    <div className="field-label">Post URL</div>
-                    <div className="field-val">
-                      {inspectingItem.data.post_url ? (
-                        <a href={inspectingItem.data.post_url} target="_blank" rel="noopener noreferrer" className="article-link-anchor">
-                          <FiExternalLink size={12} />
-                          <span>{inspectingItem.data.post_url}</span>
-                        </a>
-                      ) : (
-                        '—'
-                      )}
-                    </div>
-                  </div>
-                  <div className="inspector-field full-width">
-                    <div className="field-label">Engagement Metrics</div>
-                    <pre className="json-field-val">
-                      {JSON.stringify(inspectingItem.data.current_metrics, null, 2)}
-                    </pre>
-                  </div>
-                </div>
-              )}
 
               {inspectingItem.type === 'investigation' && (
                 <div className="inspector-fields-grid">

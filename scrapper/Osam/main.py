@@ -355,7 +355,7 @@ def download_post_media_isolated_sync(post, post_dir: str, proxy: str = None) ->
 
     return downloaded
 
-def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, username: str, scraper_cls, max_posts: int, max_comments: int, download_media: bool, output_dir: str, hashtag: bool, proxy_url: str, logger, thread_stats, stats_lock, platform: str, job_id: str = None):
+def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, username: str, scraper_cls, max_posts: int, max_comments: int, download_media: bool, output_dir: str, hashtag: bool, proxy_url: str, logger, thread_stats, stats_lock, platform: str, job_id: str = None, discovered_cache: dict = None):
     """Worker thread target that processes posts from task_queue."""
     import random
     import time
@@ -372,6 +372,8 @@ def worker_agent_run(worker_id: int, cookie_file: str, task_queue: queue.Queue, 
         download_media=download_media,
         output_dir=output_dir
     )
+    if discovered_cache and hasattr(scraper, "_discovered_posts_cache"):
+        scraper._discovered_posts_cache.update(discovered_cache)
     
     kwargs = scraper.get_fetcher_kwargs()
     save_name = f"tags/{username}" if hashtag else username
@@ -636,6 +638,15 @@ def process_single_target(
             save_profile_json(platform, save_name, profile_obj, output_dir)
         except Exception as pe:
             logger.warning(f"[{worker_tag}] Could not write profile.json: {pe}")
+
+        # Save Level 1 posts.json if posts were already discovered (e.g. hashtag/search stream or timeline)
+        if profile_obj and getattr(profile_obj, "posts", None):
+            try:
+                from utils.storage import save_posts_json
+                save_posts_json(platform, save_name, profile_obj.posts, output_dir)
+                logger.info(f"[{worker_tag}] Saved {len(profile_obj.posts)} initial discovered posts to posts.json")
+            except Exception as spe:
+                logger.warning(f"[{worker_tag}] Could not save posts.json: {spe}")
             
         # Download profile photo if enabled
         if download_media and profile_obj and hasattr(profile_obj, "identity"):
@@ -851,7 +862,8 @@ def process_single_target(
                     thread_stats,
                     inner_stats_lock,
                     plat_lower,
-                    job_id
+                    job_id,
+                    getattr(producer_scraper, "_discovered_posts_cache", None)
                 ),
                 daemon=True
             )

@@ -14,23 +14,34 @@ from typing import Dict, List, Any
 
 # High-precision positive / negative / toxic seed dictionaries
 POSITIVE_SEEDS = {
+    # English
     "great", "excellent", "support", "progress", "growth", "achievement",
     "breakthrough", "success", "impressive", "innovative", "proud", "future",
     "win", "positive", "strong", "advance", "brilliant", "promising", "historic",
-    "boost", "leadership", "development", "milestone", "inspiring"
+    "boost", "leadership", "development", "milestone", "inspiring", "triumph",
+    "visionary", "superb", "outstanding", "kudos", "solidarity", "unmatched",
+    # Hinglish & Gen-Z
+    "banger", "based", "goat", "shandaar", "kamaal", "zabardast", "lallantop",
+    "dhamaka", "faad", "hero", "jai", "zindabad", "salute", "shabaash"
 }
 
 NEGATIVE_SEEDS = {
+    # English
     "scam", "fraud", "corrupt", "failure", "crisis", "disaster", "terrible",
     "worst", "shame", "lie", "fake", "boycott", "propaganda", "threat",
     "loss", "collapse", "danger", "ruin", "waste", "illegal", "protest",
-    "arrest", "bribe", "conspiracy", "hypocrisy", "disgrace"
+    "arrest", "bribe", "conspiracy", "hypocrisy", "disgrace", "cringe",
+    "cooked", "mid", "delulu", "ratio", "glazing", "impeach", "sellout",
+    # Hinglish & regional dissent
+    "gaddar", "murdabad", "andhbhakt", "godi", "pappu", "dalal", "chamcha",
+    "jumla", "chor", "dhokhebaaz", "dramebaaz", "chaddi", "librandu", "bikaau",
+    "farzi", "shameful", "pakhandi"
 }
 
 TOXIC_SEEDS = {
     "idiot", "traitor", "moron", "stupid", "clown", "garbage", "trash",
     "rot", "kill", "die", "scumbag", "criminal", "evil", "terrorist",
-    "anti-national", "paid shill", "bot"
+    "anti-national", "paid shill", "bot", "harami", "kutta", "bastard"
 }
 
 # Regex to spot randomized auto-generated bot handles (e.g., JohnDoe_982472)
@@ -75,28 +86,36 @@ class CommentIntelligenceAnalyzer:
         elif len(text.strip()) < 15 and (toxic_count > 0 or emotion_scores["against"] > 0.6):
             is_bot = True
 
+        # Organic credibility factor: 0.15 for suspected bot, 1.0 for genuine user
+        organic_weight = 0.15 if is_bot else 1.0
+
         return {
             "sentiment_score": sentiment_score,
             "toxicity_score": toxicity_score,
             "is_bot_suspected": is_bot,
+            "organic_credibility_weight": organic_weight,
             "emotion_scores": emotion_scores,
             "primary_emotion": primary_emotion,
         }
 
     def analyze_comment_corpus(self, comments: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
-        Analyze an entire corpus of comments and identify coordination patterns and emotion breakdown:
-        - Overall sentiment breakdown (% positive, neutral, negative)
-        - Multi-dimensional emotion breakdown (% supportive, against, sarcasm, anxiety, excitement)
-        - Toxicity rate
-        - Suspected bot percentage
-        - Repeated message signatures (coordinated copypasta)
+        Analyze an entire corpus of comments with Organic vs Astroturf sentiment de-biasing:
+        - Raw arithmetic sentiment vs. Credibility-weighted organic sentiment
+        - Astroturf Divergence Index and Astroturf Skew Type
+        - Multi-dimensional emotion breakdown
+        - Coordinated copypasta detection
         """
         if not comments:
             return {
                 "sentiment_distribution": {"positive": 0, "neutral": 100, "negative": 0},
+                "organic_sentiment_distribution": {"positive": 0, "neutral": 100, "negative": 0},
                 "emotion_distribution": {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 100},
                 "average_sentiment": 0.0,
+                "raw_sentiment": 0.0,
+                "organic_sentiment": 0.0,
+                "astroturf_divergence": 0.0,
+                "astroturf_skew_type": "NATURAL_CONSENSUS",
                 "toxicity_rate": 0.0,
                 "suspected_bot_ratio": 0.0,
                 "coordinated_phrases": [],
@@ -109,22 +128,25 @@ class CommentIntelligenceAnalyzer:
         bot_count = 0
         text_hashes: Dict[str, List[str]] = {}
         emotion_counts: Dict[str, int] = {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 0}
+        analyzed_items = []
 
+        # First pass: analyze individual items and collect copypasta hashes
         for c in comments:
             text = c.get("comment_text", "")
             author = c.get("author_handle", "")
 
             analysis = self.analyze_comment(text, author)
-            c["sentiment_score"] = analysis["sentiment_score"]
+            s = c.get("sentiment_score") if c.get("sentiment_score") is not None else analysis["sentiment_score"]
+            is_bot = c.get("is_bot_suspected") if c.get("is_bot_suspected") is not None else analysis["is_bot_suspected"]
+            c["sentiment_score"] = s
             c["toxicity_score"] = analysis["toxicity_score"]
-            c["is_bot_suspected"] = analysis["is_bot_suspected"]
+            c["is_bot_suspected"] = is_bot
             c["emotion_scores"] = analysis["emotion_scores"]
             c["primary_emotion"] = analysis["primary_emotion"]
 
             p_emo = analysis["primary_emotion"]
             emotion_counts[p_emo] = emotion_counts.get(p_emo, 0) + 1
 
-            s = analysis["sentiment_score"]
             if s > 0.15:
                 pos_n += 1
             elif s < -0.15:
@@ -133,19 +155,61 @@ class CommentIntelligenceAnalyzer:
                 neu_n += 1
 
             total_toxic += analysis["toxicity_score"]
-            if analysis["is_bot_suspected"]:
+            if is_bot:
                 bot_count += 1
 
             # Copypasta detection: hash trimmed text
+            thash = None
             if len(text.strip()) > 20:
                 thash = hashlib.md5(text.lower().strip().encode("utf-8")).hexdigest()
                 if thash not in text_hashes:
                     text_hashes[thash] = []
                 text_hashes[thash].append(author)
 
+            analyzed_items.append({
+                "sentiment": s,
+                "is_bot": is_bot,
+                "thash": thash,
+            })
+
         n = len(comments)
         avg_tox = round(total_toxic / n, 2)
         bot_ratio = round((bot_count / n) * 100, 1)
+
+        # Second pass: Compute Organic Credibility-Weighted Sentiment
+        weighted_sentiment_sum = 0.0
+        total_weight = 0.0
+        weighted_pos = 0.0
+        weighted_neg = 0.0
+        weighted_neu = 0.0
+
+        for item in analyzed_items:
+            bot_penalty = 0.15 if item["is_bot"] else 1.0
+            copypasta_penalty = 0.35 if (item["thash"] and len(text_hashes.get(item["thash"], [])) > 1) else 1.0
+            weight = bot_penalty * copypasta_penalty
+
+            s = item["sentiment"]
+            weighted_sentiment_sum += (s * weight)
+            total_weight += weight
+
+            if s > 0.15:
+                weighted_pos += weight
+            elif s < -0.15:
+                weighted_neg += weight
+            else:
+                weighted_neu += weight
+
+        raw_sentiment = round(sum(item["sentiment"] for item in analyzed_items) / n, 2)
+        organic_sentiment = round(weighted_sentiment_sum / max(total_weight, 0.001), 2)
+        astroturf_divergence = round(abs(raw_sentiment - organic_sentiment), 2)
+
+        # Categorize astroturfing skew
+        if raw_sentiment - organic_sentiment >= 0.15:
+            skew_type = "PRO_ASTROTURF_INFLATION"
+        elif organic_sentiment - raw_sentiment >= 0.15:
+            skew_type = "COORDINATED_SMEAR_CAMPAIGN"
+        else:
+            skew_type = "NATURAL_CONSENSUS"
 
         # Coordinated phrases posted by multiple authors
         coordinated = []
@@ -162,10 +226,19 @@ class CommentIntelligenceAnalyzer:
                 "neutral": round((neu_n / n) * 100, 1),
                 "negative": round((neg_n / n) * 100, 1),
             },
+            "organic_sentiment_distribution": {
+                "positive": round((weighted_pos / max(total_weight, 0.001)) * 100, 1),
+                "neutral": round((weighted_neu / max(total_weight, 0.001)) * 100, 1),
+                "negative": round((weighted_neg / max(total_weight, 0.001)) * 100, 1),
+            },
             "emotion_distribution": {
                 k: round((v / n) * 100, 1) for k, v in emotion_counts.items()
             },
-            "average_sentiment": round((pos_n - neg_n) / n, 2),
+            "average_sentiment": organic_sentiment,  # Preferred baseline for intelligence reports
+            "raw_sentiment": raw_sentiment,
+            "organic_sentiment": organic_sentiment,
+            "astroturf_divergence": astroturf_divergence,
+            "astroturf_skew_type": skew_type,
             "toxicity_rate": avg_tox,
             "suspected_bot_ratio": bot_ratio,
             "coordinated_phrases": coordinated[:5],

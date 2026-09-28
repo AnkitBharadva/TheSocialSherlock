@@ -89,18 +89,29 @@ export const api = {
     fetch('/health').then(handleResponse),
 
   // Social Sherlock Unified Investigation Vault
-  investigate: (query, forceRefresh = false) =>
-    fetch(`${API_BASE}/investigate/`, {
+  investigate: (queryOrPayload, forceRefresh = false) => {
+    let body;
+    if (typeof queryOrPayload === 'object' && queryOrPayload !== null) {
+      body = JSON.stringify(queryOrPayload);
+    } else {
+      body = JSON.stringify({ query: queryOrPayload, force_refresh: forceRefresh });
+    }
+    return fetch(`${API_BASE}/investigate/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query, force_refresh: forceRefresh }),
-    }).then(handleResponse),
+      body,
+    }).then(handleResponse);
+  },
 
   getInvestigation: (id) =>
     fetch(`${API_BASE}/investigate/${id}`).then(handleResponse),
 
-  refreshInvestigation: (id) =>
-    fetch(`${API_BASE}/investigate/refresh/${id}`, { method: 'POST' }).then(handleResponse),
+  refreshInvestigation: (id, payload = {}) =>
+    fetch(`${API_BASE}/investigate/refresh/${id}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    }).then(handleResponse),
 
   // PostgreSQL Intelligence Vault Explorer
   getVaultSummary: () =>
@@ -109,6 +120,14 @@ export const api = {
   getVaultRecords: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
     return fetch(`${API_BASE}/investigate/vault/records?${qs}`).then(handleResponse);
+  },
+
+  getPostFullDetails: (postId) =>
+    fetch(`${API_BASE}/investigate/post/${encodeURIComponent(postId)}`).then(handleResponse),
+
+  getPostComments: (postId, params = {}) => {
+    const qs = new URLSearchParams({ post_id: postId, ...params }).toString();
+    return fetch(`${API_BASE}/investigate/vault/records?table=comments&${qs}`).then(handleResponse);
   },
 
   // Osam Deep Scraping Bridge
@@ -131,6 +150,12 @@ export const api = {
 
   getSentimentCascade: (topic) =>
     fetch(`${API_BASE}/analytics/sentiment-cascade/${encodeURIComponent(topic)}`).then(handleResponse),
+
+  getTemporalDynamics: (id) =>
+    fetch(`${API_BASE}/analytics/temporal-dynamics/${id}`).then(handleResponse),
+
+  getGlobalTemporalTelemetry: () =>
+    fetch(`${API_BASE}/analytics/global-temporal-telemetry`).then(handleResponse),
 
   getDaemonStatus: () =>
     fetch(`${API_BASE}/analytics/daemon/status`).then(handleResponse),
@@ -214,6 +239,9 @@ export const api = {
 
   fleetGetPostDetails: (platform, target, postId) =>
     fetch(`${API_BASE}/fleet/data/${platform}/${target}/post/${postId}`).then(handleResponse),
+
+  fleetSyncToVault: (platform, target) =>
+    fetch(`${API_BASE}/fleet/data/${platform}/${target}/sync-to-vault`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
 
   fleetGetStories: (platform, target) =>
     fetch(`${API_BASE}/fleet/data/${platform}/${target}/stories`).then(handleResponse),

@@ -167,7 +167,7 @@ from app.chatbot.routes import router as chat_router
 from app.services.investigate import router as investigate_router
 from app.services.trends_routes import router as trends_router
 from app.services.analytics_routes import router as analytics_router
-from app.services.fleet_proxy import router as fleet_router
+from app.services.fleet_proxy import router as fleet_router, media_router
 from app.services.config_routes import router as config_router
 
 app.include_router(admin_router)
@@ -176,6 +176,7 @@ app.include_router(investigate_router)
 app.include_router(trends_router)
 app.include_router(analytics_router)
 app.include_router(fleet_router)
+app.include_router(media_router)
 app.include_router(config_router)
 
 

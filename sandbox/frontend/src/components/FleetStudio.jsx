@@ -88,14 +88,34 @@ export default function FleetStudio() {
   const loadCookies = async () => {
     try {
       const res = await api.fleetGetCookies();
-      setAvailableCookies(res.cookies || []);
+      let flat = [];
+      if (Array.isArray(res?.cookies)) {
+        flat = res.cookies;
+      } else if (res && typeof res === 'object') {
+        Object.entries(res).forEach(([plat, fileList]) => {
+          if (plat !== 'cookies' && Array.isArray(fileList)) {
+            fileList.forEach(f => flat.push({ platform: plat, filename: f.name || f.filename, ...f }));
+          }
+        });
+      }
+      setAvailableCookies(flat);
     } catch {}
   };
 
   const loadLeases = async () => {
     try {
       const res = await api.fleetGetCookieLeases();
-      setLeases(res.leases || []);
+      let flat = [];
+      if (Array.isArray(res?.leases)) {
+        flat = res.leases;
+      } else if (res && typeof res === 'object') {
+        Object.entries(res).forEach(([plat, leaseList]) => {
+          if (plat !== 'leases' && Array.isArray(leaseList)) {
+            leaseList.forEach(l => flat.push({ platform: plat, filename: l.path || l.name, ...l }));
+          }
+        });
+      }
+      setLeases(flat);
     } catch {}
   };
 
@@ -127,6 +147,18 @@ export default function FleetStudio() {
         try {
           const data = JSON.parse(event.data);
           setLogs(prev => [...prev, data].slice(-2000));
+          if (data.type === 'complete' && data.status === 'completed') {
+            const cleanTgt = (target || '').trim().replace(/^[@#]+/, '');
+            if (cleanTgt) {
+              api.fleetSyncToVault(platform, cleanTgt).then(res => {
+                setLogs(prev => [...prev, {
+                  level: 'INFO',
+                  message: `[PostgreSQL Vault] Auto-ingested ${res.imported_posts || 0} posts & ${res.imported_comments || 0} comments into Database Vault.`,
+                  time: new Date().toLocaleTimeString()
+                }].slice(-2000));
+              }).catch(() => {});
+            }
+          }
         } catch {
           setLogs(prev => [...prev, { level: 'INFO', message: event.data, time: new Date().toLocaleTimeString() }].slice(-2000));
         }

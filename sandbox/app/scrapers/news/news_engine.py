@@ -136,7 +136,7 @@ class NewsScraperEngine:
     async def extract_full_text(self, url: str) -> Optional[str]:
         """Fetch article HTML and extract clean readable text using Trafilatura."""
         try:
-            async with httpx.AsyncClient(headers=self.headers, timeout=12.0, follow_redirects=True) as client:
+            async with httpx.AsyncClient(headers=self.headers, timeout=8.0, follow_redirects=True) as client:
                 resp = await client.get(url)
                 if resp.status_code == 200:
                     extracted = trafilatura.extract(
@@ -172,7 +172,7 @@ class NewsScraperEngine:
         # Apply story clustering
         clustered = cluster_articles(all_articles, threshold=0.50)
 
-        # Extract full-text for top articles (concurrency limited to 5)
+        # Extract full-text for top articles (concurrency limited to 5, capped at top 8 for low latency)
         sem = asyncio.Semaphore(5)
 
         async def _extract_limited(art: Dict[str, Any]):
@@ -184,7 +184,7 @@ class NewsScraperEngine:
                     if not art["summary"]:
                         art["summary"] = text[:300] + "..."
 
-        extract_tasks = [_extract_limited(a) for a in clustered[:15]]
+        extract_tasks = [_extract_limited(a) for a in clustered[:8]]
         await asyncio.gather(*extract_tasks, return_exceptions=True)
 
         logger.info(f"Ingested {len(clustered)} news articles across {len(queries)} queries")

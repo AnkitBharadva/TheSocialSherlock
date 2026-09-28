@@ -173,6 +173,23 @@ class DemographicProfiler:
             "professional_interests": self._to_pct(interest_counts, total, effective_k),
         }
 
+    def profile_corpus(self, corpus: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """Profile demographics from a list of post/comment dictionaries."""
+        if not corpus:
+            return self._empty_profile()
+        authors = []
+        for item in corpus:
+            handle = item.get("author_handle") or ""
+            text = item.get("content_text") or item.get("comment_text") or ""
+            authors.append({
+                "bio": "",
+                "location": "",
+                "text_samples": [text] if text else [],
+                "account_created": "",
+                "handle": handle,
+            })
+        return self.profile_audience(authors)
+
     def _infer_age(self, bio: str, account_created: str = "", text: str = "") -> Optional[str]:
         corpus = f"{bio} {text}".lower()
         for bracket, patterns in AGE_PATTERNS.items():

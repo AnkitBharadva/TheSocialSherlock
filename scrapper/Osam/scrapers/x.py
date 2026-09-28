@@ -72,6 +72,7 @@ class XScraper(BaseScraper):
             cookies_file = "x.com_cookies.txt"
             
         super().__init__("x", cookies_file, max_posts, max_comments, download_media, output_dir)
+        self._discovered_posts_cache: Dict[str, Post] = {}
 
     def _parse_user_object(self, user_result: dict, fallback_username: str = "") -> Identity:
         """Parse raw X GraphQL user result into an Identity model object."""
@@ -214,6 +215,7 @@ class XScraper(BaseScraper):
         user_legacy = user_result.get("legacy", {})
         user_core = user_result.get("core", {})
         screen_name = user_legacy.get("screen_name") or user_core.get("screen_name") or author_name or "i"
+        author_full_name = user_legacy.get("name") or user_core.get("name") or screen_name
         
         post_url = f"https://x.com/{screen_name}/status/{tweet_id}"
         full_text = legacy.get("full_text") or result.get("full_text") or ""
@@ -533,6 +535,8 @@ class XScraper(BaseScraper):
             post_id=str(tweet_id),
             post_url=post_url,
             post_type=post_type,
+            author_username=screen_name if screen_name and screen_name != "i" else None,
+            author_name=author_full_name if screen_name and screen_name != "i" else None,
             caption=full_text,
             lang=lang,
             source=source,
@@ -1173,11 +1177,14 @@ class XScraper(BaseScraper):
 
             seen_ids = set()
             tweet_ids = []
+            discovered_posts = []
             for tw_node in captured_tweets:
                 post_obj = self._parse_tweet_object(tw_node)
                 if post_obj and post_obj.post_id not in seen_ids:
                     seen_ids.add(post_obj.post_id)
                     tweet_ids.append(post_obj.post_id)
+                    discovered_posts.append(post_obj)
+                    self._discovered_posts_cache[str(post_obj.post_id)] = post_obj
                 if len(tweet_ids) >= self.max_posts:
                     break
 
@@ -1195,8 +1202,8 @@ class XScraper(BaseScraper):
                 post_count=len(tweet_ids),
                 scraped_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
             )
-            profile_obj = UserProfile(identity=dummy_identity, bio_stats=dummy_biostats, posts=[])
-            self.logger.info(f"[Producer] Search/hashtag discovery complete. Found {len(tweet_ids)} tweet IDs.")
+            profile_obj = UserProfile(identity=dummy_identity, bio_stats=dummy_biostats, posts=discovered_posts)
+            self.logger.info(f"[Producer] Search/hashtag discovery complete. Found {len(tweet_ids)} tweet IDs ({len(discovered_posts)} post objects cached).")
             return profile_obj, tweet_ids
 
         # --- Profile discovery (non-hashtag) ---
@@ -1228,6 +1235,7 @@ class XScraper(BaseScraper):
                 if post_obj and post_obj.post_id and post_obj.post_id not in seen_ids:
                     seen_ids.add(post_obj.post_id)
                     tweet_ids.append(post_obj.post_id)
+                    self._discovered_posts_cache[str(post_obj.post_id)] = post_obj
             except Exception:
                 pass
 
@@ -1385,22 +1393,27 @@ class XScraper(BaseScraper):
             except Exception as ex:
                 self.logger.debug(f"[Producer] Could not search from:{clean_name}: {ex}")
 
+        discovered_posts = [self._discovered_posts_cache[tid] for tid in tweet_ids[:self.max_posts] if tid in self._discovered_posts_cache]
         profile_obj = UserProfile(
             identity=user_identity,
             bio_stats=bio_stats,
-            posts=[]  # Empty — Workers will fill per-post data
+            posts=discovered_posts
         )
 
         final_tweet_ids = tweet_ids[:self.max_posts]
         self.stats["succeeded"] += 1
-        self.logger.info(f"[Producer] Discovery complete for @{clean_name}: {len(final_tweet_ids)} tweet IDs collected.")
+        self.logger.info(f"[Producer] Discovery complete for @{clean_name}: {len(final_tweet_ids)} tweet IDs collected ({len(discovered_posts)} post objects cached).")
         return profile_obj, final_tweet_ids
 
     def scrape_post(self, target_username: str, post_id: str, page) -> Post:
         """Fetch and parse details for a single X tweet via post ID using an open browser page context."""
         clean_user = target_username.lstrip("@").strip()
-        tweet_url = f"https://x.com/{clean_user}/status/{post_id}"
-        self.logger.info(f"Scraping tweet: {post_id} (@{clean_user})")
+        # Canonicalize tweet_url: if target is a search query or hashtag, use official /i/status/ URL
+        if " " in clean_user or clean_user.startswith(("search_", "hashtag_")) or not clean_user.replace("_", "").isalnum():
+            tweet_url = f"https://x.com/i/status/{post_id}"
+        else:
+            tweet_url = f"https://x.com/{clean_user}/status/{post_id}"
+        self.logger.info(f"Scraping tweet: {post_id} ({tweet_url})")
 
         captured_data = {
             "tweet_node": None,
@@ -1479,18 +1492,22 @@ class XScraper(BaseScraper):
             post_obj = self._parse_tweet_object({"result": captured_data["tweet_node"]}, clean_user)
 
         if not post_obj:
-            self.logger.warning(f"Could not parse tweet {post_id} from GraphQL. Creating minimal post object.")
-            post_obj = Post(
-                post_id=str(post_id),
-                post_url=tweet_url,
-                post_type="tweet",
-                caption=f"Tweet {post_id}",
-                posted_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
-                engagement=Engagement(like_count=0, comment_count=0),
-                media=[],
-                comments=[],
-                likers=[]
-            )
+            if str(post_id) in self._discovered_posts_cache:
+                self.logger.info(f"Using discovery-cached post object for tweet {post_id}")
+                post_obj = self._discovered_posts_cache[str(post_id)].model_copy(deep=True)
+            else:
+                self.logger.warning(f"Could not parse tweet {post_id} from GraphQL. Creating minimal post object.")
+                post_obj = Post(
+                    post_id=str(post_id),
+                    post_url=tweet_url,
+                    post_type="tweet",
+                    caption=f"Tweet {post_id}",
+                    posted_at=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+                    engagement=Engagement(like_count=0, comment_count=0),
+                    media=[],
+                    comments=[],
+                    likers=[]
+                )
 
         if self.max_comments > 0 and captured_data["tweet_details_raw_list"]:
             comments = self._parse_tweet_detail_comments(captured_data["tweet_details_raw_list"], str(post_id), self.max_comments)

@@ -9,7 +9,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Optional, List, Dict, Any
 
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from pydantic import BaseModel, Field
@@ -30,6 +30,19 @@ router = APIRouter(prefix="/api/investigate", tags=["investigate"])
 class InvestigateRequest(BaseModel):
     query: str
     force_refresh: bool = False
+    engine: str = Field(default="fast", description="fast | osam | historical")
+    download_media: bool = Field(default=False, description="Download post media locally in Osam mode")
+    max_comments: int = Field(default=10, ge=0, le=100, description="Max comments per post in Osam mode")
+    osam_platforms: Optional[List[str]] = Field(default=None, description="Platforms to scrape in Osam mode (x, instagram, reddit, facebook, telegram)")
+    historical_days: int = Field(default=90, ge=7, le=365, description="Historical lookback window in days (Method 1: Temporal Slicing)")
+
+
+class RefreshInvestigationRequest(BaseModel):
+    engine: str = Field(default="fast", description="fast | osam | historical")
+    download_media: bool = Field(default=False, description="Download post media locally in Osam mode")
+    max_comments: int = Field(default=10, ge=0, le=100, description="Max comments per post in Osam mode")
+    osam_platforms: Optional[List[str]] = Field(default=None, description="Platforms to scrape in Osam mode")
+    historical_days: int = Field(default=90, ge=7, le=365, description="Historical lookback window in days (Method 1: Temporal Slicing)")
 
 
 class InvestigateResponse(BaseModel):
@@ -55,11 +68,18 @@ class OsamDeepScrapeRequest(BaseModel):
 
 # ─── Background Investigation Runner ─────────────────────────────────────────
 
-async def run_investigation_pipeline(investigation_id: uuid.UUID):
+async def run_investigation_pipeline(
+    investigation_id: uuid.UUID,
+    engine: str = "fast",
+    download_media: bool = False,
+    max_comments: int = 10,
+    osam_platforms: Optional[List[str]] = None,
+    historical_days: int = 90,
+):
     """
     Background task: dispatches the complete multi-tier intelligence pipeline:
     1. DISCOVERING: AI Query Expansion via LM Studio / heuristic matrix
-    2. SCRAPING: Parallel News Ingestion (Google News RSS / MinHash) + Social Fleet (Reddit)
+    2. SCRAPING: Parallel News Ingestion + Social Fleet (Fast API/RSS or Osam Playwright Forensic)
     3. ANALYZING: Sentiment & Bot Detection, Temporal Dynamics, Knowledge Graph Synthesis
     4. SYNTHESIS: SENTINEL Executive Brief generation
     5. STORAGE: Full persistence into PostgreSQL vault for instant < 200ms subsequent cache hits
@@ -152,36 +172,70 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                     )
                 )
 
-            # Launch Osam ScrapeFleet bridge for discovered target accounts (15-20 posts)
+            # Launch Osam ScrapeFleet bridge
             from app.scrapers.social.osam_bridge import osam_bridge
             osam_tasks = []
-            if target_accounts:
-                x_h = target_accounts.get("x_handle") or target_accounts.get("x")
-                ig_h = target_accounts.get("instagram_handle") or target_accounts.get("instagram")
-                if x_h:
-                    osam_tasks.append(
+
+            # Normalize selected platforms
+            selected_osam_plats = [p.lower().strip() for p in (osam_platforms or ["x", "instagram", "reddit"])]
+            selected_osam_plats = ["x" if p in ("twitter", "x") else p for p in selected_osam_plats]
+
+            async def _scrape_osam_bounded(plat: str, target_h: str, min_p: int = 15, max_p: int = 20, comms: int = 10, dl_media: bool = False, timeout_sec: float = 120.0):
+                try:
+                    return await asyncio.wait_for(
                         osam_bridge.scrape_target_profile(
-                            platform="x",
-                            target=x_h,
-                            min_posts=15,
-                            max_posts=20,
-                            max_comments=10,
+                            platform=plat,
+                            target=target_h,
+                            min_posts=min_p,
+                            max_posts=max_p,
+                            max_comments=comms,
+                            download_media=dl_media,
                             investigation_id=str(inv.id),
                             db_session=None,
-                        )
+                            pacing="balanced",
+                            concurrency=2,
+                        ),
+                        timeout=timeout_sec,
                     )
-                if ig_h:
+                except asyncio.TimeoutError:
+                    logger.warning(f"Osam scraping mission timed out ({timeout_sec}s) for {plat} target '{target_h}'")
+                    return None
+                except Exception as oe:
+                    logger.warning(f"Osam scraping error for {plat} target '{target_h}': {oe}")
+                    return None
+
+            if engine == "osam":
+                # Option A: Deep Forensic Scraping via Osam Fleet across all selected platforms
+                for plat in selected_osam_plats:
                     osam_tasks.append(
-                        osam_bridge.scrape_target_profile(
-                            platform="instagram",
-                            target=ig_h,
-                            min_posts=15,
-                            max_posts=20,
-                            max_comments=10,
-                            investigation_id=str(inv.id),
-                            db_session=None,
+                        _scrape_osam_bounded(
+                            plat=plat,
+                            target_h=inv.raw_query,
+                            min_p=15,
+                            max_p=20,
+                            comms=max_comments,
+                            dl_media=download_media,
+                            timeout_sec=120.0,
                         )
                     )
+
+                # Also harvest official discovered target account profiles if available
+                if target_accounts:
+                    x_h = target_accounts.get("x_handle") or target_accounts.get("x")
+                    ig_h = target_accounts.get("instagram_handle") or target_accounts.get("instagram")
+                    if x_h and "x" in selected_osam_plats:
+                        osam_tasks.append(_scrape_osam_bounded("x", x_h, 10, 15, max_comments, download_media, 90.0))
+                    if ig_h and "instagram" in selected_osam_plats:
+                        osam_tasks.append(_scrape_osam_bounded("instagram", ig_h, 10, 15, max_comments, download_media, 90.0))
+            else:
+                # Fast Mode: Speculative targeted Osam scrapes with strict 35s timeout
+                if target_accounts:
+                    x_h = target_accounts.get("x_handle") or target_accounts.get("x")
+                    ig_h = target_accounts.get("instagram_handle") or target_accounts.get("instagram")
+                    if x_h:
+                        osam_tasks.append(_scrape_osam_bounded("x", x_h, 10, 15, 5, False, 35.0))
+                    if ig_h:
+                        osam_tasks.append(_scrape_osam_bounded("instagram", ig_h, 10, 15, 5, False, 35.0))
 
             news_task = news_engine.ingest_for_queries(news_queries, max_per_query=6)
             social_task = social_engine.ingest_social_fleet(
@@ -194,22 +248,41 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
             )
             dork_task = dork_engine.execute_dork_matrix(dork_queries, max_results_per_dork=4)
 
-            raw_results = await asyncio.gather(
+            # Method 1: Temporal Window Slicing (if engine == 'historical')
+            historical_task = None
+            if engine in ("historical", "deep_history"):
+                from app.services.analysis.temporal_slicer import temporal_slicer
+                historical_task = temporal_slicer.harvest_90_day_corpus(
+                    query=inv.raw_query,
+                    days=historical_days,
+                    slice_days=7,
+                    max_concurrency=3,
+                    subreddits=subreddits,
+                )
+
+            tasks_to_gather = [
                 news_task,
                 social_task,
                 dork_task,
                 *person_profile_tasks,
                 *osam_tasks,
+            ]
+            if historical_task:
+                tasks_to_gather.append(historical_task)
+
+            raw_results = await asyncio.gather(
+                *tasks_to_gather,
                 return_exceptions=True,
             )
             raw_news = raw_results[0] if not isinstance(raw_results[0], Exception) and raw_results[0] else []
             raw_posts = raw_results[1] if not isinstance(raw_results[1], Exception) and raw_results[1] else []
             dork_artifacts = raw_results[2] if not isinstance(raw_results[2], Exception) and raw_results[2] else []
 
-            # Gather all scraped direct person profile posts from both engines
+            # Gather all scraped direct person profile and Osam posts
             direct_person_posts: List[Dict[str, Any]] = []
+            num_osam_results = len(person_profile_tasks) + len(osam_tasks)
             if len(raw_results) > 3:
-                for pres in raw_results[3:]:
+                for pres in raw_results[3:3 + num_osam_results]:
                     if not isinstance(pres, Exception) and pres:
                         if isinstance(pres, list):
                             direct_person_posts.extend(pres)
@@ -218,13 +291,36 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                                 direct_person_posts.append({
                                     "platform": op.get("platform"),
                                     "post_id": op.get("post_id"),
-                                    "author_handle": op.get("author"),
-                                    "post_url": op.get("url"),
+                                    "author_handle": op.get("author_handle") or op.get("author"),
+                                    "author_name": op.get("author_name"),
+                                    "author_avatar_url": op.get("author_avatar_url"),
+                                    "post_url": op.get("post_url") or op.get("url"),
                                     "posted_at": op.get("posted_at"),
-                                    "content_text": op.get("snippet"),
-                                    "current_metrics": op.get("metrics"),
+                                    "content_text": op.get("content_text") or op.get("content") or op.get("snippet"),
+                                    "current_metrics": op.get("current_metrics") or op.get("metrics"),
+                                    "media_assets": op.get("media_assets", []),
+                                    "comments": op.get("comments", []),
+                                    "sentiment_score": op.get("sentiment_score", 0.0),
                                     "is_target_profile_post": True,
+                                    "disambiguation_status": "OFFICIAL_TARGET_POST",
+                                    "relevance_confidence": 1.0,
                                 })
+
+            # If historical slicer was executed, merge sliced news and posts
+            hist_telemetry = None
+            if historical_task and len(raw_results) == len(tasks_to_gather):
+                hist_res = raw_results[-1]
+                if isinstance(hist_res, dict) and not isinstance(hist_res, Exception):
+                    hist_telemetry = {
+                        "days_covered": hist_res.get("days_covered", historical_days),
+                        "total_slices": hist_res.get("total_slices", 0),
+                        "slice_interval_days": hist_res.get("slice_interval_days", 7),
+                        "slices": hist_res.get("slices", []),
+                    }
+                    if hist_res.get("news_articles"):
+                        raw_news.extend(hist_res["news_articles"])
+                    if hist_res.get("social_posts"):
+                        raw_posts.extend(hist_res["social_posts"])
 
             from app.services.disambiguator import agentic_osint
 
@@ -301,19 +397,26 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
 
             # 5. Persist Articles into Database
             for art in verified_news:
-                article_row = NewsArticle(
-                    investigation_id=inv.id,
-                    title=art.get("title", ""),
-                    url=art.get("url", ""),
-                    publisher_domain=art.get("publisher_domain"),
-                    published_at=art.get("published_at"),
-                    scraped_at=art.get("scraped_at", datetime.now(timezone.utc)),
-                    full_text=art.get("full_text"),
-                    summary=art.get("summary"),
-                    cluster_id=art.get("cluster_id"),
-                    threat_score=art.get("threat_score", 0.0),
+                a_url = art.get("url", "")
+                stmt_art = select(NewsArticle).where(
+                    NewsArticle.investigation_id == inv.id,
+                    NewsArticle.url == a_url,
                 )
-                session.add(article_row)
+                existing_art = (await session.execute(stmt_art)).scalar_one_or_none()
+                if not existing_art:
+                    article_row = NewsArticle(
+                        investigation_id=inv.id,
+                        title=art.get("title", ""),
+                        url=a_url,
+                        publisher_domain=art.get("publisher_domain"),
+                        published_at=art.get("published_at"),
+                        scraped_at=art.get("scraped_at", datetime.now(timezone.utc)),
+                        full_text=art.get("full_text"),
+                        summary=art.get("summary"),
+                        cluster_id=art.get("cluster_id"),
+                        threat_score=art.get("threat_score", 0.0),
+                    )
+                    session.add(article_row)
 
             # 6. Persist Social Posts & Comments
             for p in verified_posts:
@@ -322,38 +425,67 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                     metrics["post_type"] = "target_account"
                     metrics["is_target_profile_post"] = True
 
-                post_row = SocialPost(
-                    investigation_id=inv.id,
-                    platform=p.get("platform", "social"),
-                    post_id=str(p.get("post_id")),
-                    author_handle=p.get("author_handle"),
-                    author_name=p.get("author_name"),
-                    author_avatar_url=p.get("author_avatar_url"),
-                    post_url=p.get("post_url"),
-                    posted_at=p.get("posted_at"),
-                    scraped_at=p.get("scraped_at", datetime.now(timezone.utc)),
-                    content_text=p.get("content_text"),
-                    media_assets=p.get("media_assets"),
-                    current_metrics=metrics,
-                    sentiment_score=p.get("sentiment_score", 0.0),
+                plat = p.get("platform", "social")
+                pid = str(p.get("post_id"))
+
+                stmt_post = select(SocialPost).where(
+                    SocialPost.investigation_id == inv.id,
+                    SocialPost.platform == plat,
+                    SocialPost.post_id == pid,
                 )
-                session.add(post_row)
-                await session.flush()  # Obtain post_row.id for comments foreign key
+                existing_post = (await session.execute(stmt_post)).scalar_one_or_none()
+
+                if existing_post:
+                    post_row = existing_post
+                    post_row.current_metrics = metrics
+                    if p.get("media_assets"):
+                        post_row.media_assets = p.get("media_assets")
+                    if p.get("sentiment_score") is not None:
+                        post_row.sentiment_score = p.get("sentiment_score")
+                    if p.get("content_text") and not post_row.content_text:
+                        post_row.content_text = p.get("content_text")
+                else:
+                    post_row = SocialPost(
+                        investigation_id=inv.id,
+                        platform=plat,
+                        post_id=pid,
+                        author_handle=p.get("author_handle"),
+                        author_name=p.get("author_name"),
+                        author_avatar_url=p.get("author_avatar_url"),
+                        post_url=p.get("post_url"),
+                        posted_at=p.get("posted_at"),
+                        scraped_at=p.get("scraped_at", datetime.now(timezone.utc)),
+                        content_text=p.get("content_text"),
+                        media_assets=p.get("media_assets"),
+                        current_metrics=metrics,
+                        sentiment_score=p.get("sentiment_score", 0.0),
+                    )
+                    session.add(post_row)
+                    await session.flush()  # Obtain post_row.id for comments foreign key
 
                 for c in p.get("comments", []):
-                    comment_row = PostComment(
-                        investigation_id=inv.id,
-                        post_id=post_row.id,
-                        author_handle=c.get("author_handle"),
-                        commented_at=c.get("commented_at"),
-                        scraped_at=c.get("scraped_at", datetime.now(timezone.utc)),
-                        comment_text=c.get("comment_text"),
-                        sentiment_score=c.get("sentiment_score", 0.0),
-                        toxicity_score=c.get("toxicity_score", 0.0),
-                        is_bot_suspected=c.get("is_bot_suspected", False),
-                        language=c.get("language", "en"),
+                    c_author = c.get("author_handle") or "anonymous"
+                    c_text = c.get("comment_text", "")
+                    stmt_comm = select(PostComment).where(
+                        PostComment.post_id == post_row.id,
+                        PostComment.author_handle == c_author,
+                        PostComment.comment_text == c_text,
                     )
-                    session.add(comment_row)
+                    existing_comm = (await session.execute(stmt_comm)).scalar_one_or_none()
+                    if not existing_comm:
+                        comment_row = PostComment(
+                            investigation_id=inv.id,
+                            post_id=post_row.id,
+                            author_handle=c_author,
+                            commented_at=c.get("commented_at"),
+                            scraped_at=c.get("scraped_at", datetime.now(timezone.utc)),
+                            comment_text=c_text,
+                            sentiment_score=c.get("sentiment_score", 0.0),
+                            toxicity_score=c.get("toxicity_score", 0.0),
+                            is_bot_suspected=c.get("is_bot_suspected", False),
+                            language=c.get("language", "en"),
+                        )
+                        session.add(comment_row)
 
             # 7. Persist Knowledge Graph Nodes & Edges
             for node in graph_data.get("nodes", []):
@@ -383,14 +515,20 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
 
             corpus_for_emotions = []
             for c in all_raw_comments:
+                ts = c.get("commented_at") or c.get("scraped_at")
                 corpus_for_emotions.append({
                     "content_text": c.get("comment_text", ""),
-                    "created_at": c.get("commented_at") or c.get("scraped_at"),
+                    "timestamp": ts,
+                    "created_at": ts,
+                    "commented_at": ts,
                 })
             for p in verified_posts:
+                ts = p.get("posted_at") or p.get("scraped_at")
                 corpus_for_emotions.append({
                     "content_text": p.get("content_text", ""),
-                    "created_at": p.get("posted_at") or p.get("scraped_at"),
+                    "timestamp": ts,
+                    "created_at": ts,
+                    "posted_at": ts,
                 })
             emotion_timeline = emotion_engine.analyze_corpus_timeline(corpus_for_emotions)
 
@@ -405,7 +543,11 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
                     "author_handle": c.get("author_handle"),
                     "content_text": c.get("comment_text"),
                 })
-            demographic_summary = demographic_profiler.profile_corpus(corpus_for_demographics)
+            try:
+                demographic_summary = demographic_profiler.profile_corpus(corpus_for_demographics)
+            except Exception as d_err:
+                logger.warning(f"Demographic profiling error: {d_err}")
+                demographic_summary = {}
 
             # 8. Mark Investigation Completed with pre-computed payloads
             inv.status = "COMPLETED"
@@ -420,11 +562,19 @@ async def run_investigation_pipeline(investigation_id: uuid.UUID):
             timeline_meta["disambiguation"] = disambiguation_telemetry
             timeline_meta["dork_artifacts"] = dork_artifacts
             timeline_meta["thematic_clusters"] = thematic_clusters
+            timeline_meta["engine"] = engine
+            timeline_meta["temporal_slicer"] = hist_telemetry
+            timeline_meta["osam_telemetry"] = {
+                "engine": engine,
+                "download_media": download_media,
+                "max_comments": max_comments,
+                "platforms": selected_osam_plats if engine == "osam" else [],
+            }
             inv.dissemination_timeline = timeline_meta
             inv.knowledge_graph_data = graph_data
 
             await session.commit()
-            logger.info(f"Investigation '{inv.raw_query}' successfully completed and vaulted!")
+            logger.info(f"Investigation '{inv.raw_query}' successfully completed and vaulted via {engine.upper()} engine!")
 
         except Exception as e:
             logger.exception(f"Investigation pipeline failed: {e}")
@@ -457,7 +607,7 @@ async def investigate(
 
     # Check cache (unless force refresh requested)
     if not request.force_refresh:
-        cached = await cache_manager.find_cached(db, query)
+        cached = await cache_manager.find_cached(db, query, engine=request.engine)
         if cached:
             return InvestigateResponse(
                 investigation_id=cached["investigation"]["id"],
@@ -471,15 +621,199 @@ async def investigate(
     investigation = await cache_manager.create_investigation(db, query)
     await db.commit()
 
-    # Dispatch background scraping pipeline
-    background_tasks.add_task(run_investigation_pipeline, investigation.id)
+    # Dispatch background scraping pipeline with engine configuration
+    background_tasks.add_task(
+        run_investigation_pipeline,
+        investigation.id,
+        engine=request.engine,
+        download_media=request.download_media,
+        max_comments=request.max_comments,
+        osam_platforms=request.osam_platforms,
+        historical_days=getattr(request, "historical_days", 90),
+    )
 
     return InvestigateResponse(
         investigation_id=str(investigation.id),
         status="STARTED",
         cache_hit=False,
-        message="Investigation dispatched. Connect to WebSocket for live progress.",
+        message=f"Investigation dispatched via {request.engine.upper()} engine. Connect to WebSocket for live progress.",
     )
+
+
+@router.get("/post/{post_id}")
+@router.get("/vault/post/{post_id}")
+async def get_post_details(
+    post_id: str,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Get deep intelligence dossier for an individual social post:
+    - Complete post metadata, author, content, media assets, demographics, emotion scores
+    - Complete engagement metrics (likes, shares, views, bookmarks, quotes, upvotes)
+    - Likers count and likers list (full structured objects or synthesized from engagers)
+    - Full comment thread with chronological timeline, sentiment, toxicity, and bot flags
+    - Engager accounts / interactors summary
+    - Time-series engagement history snapshots
+    """
+    from app.db.models_vault import SocialPost, PostComment, EngagementHistory
+
+    post = None
+    # 1. Try resolving by UUID (SocialPost.id)
+    try:
+        p_uuid = uuid.UUID(post_id.strip())
+        stmt = select(SocialPost).where(SocialPost.id == p_uuid)
+        res = await db.execute(stmt)
+        post = res.scalar_one_or_none()
+    except ValueError:
+        pass
+
+    # 2. Try resolving by platform post_id string
+    if not post:
+        stmt = select(SocialPost).where(SocialPost.post_id == post_id.strip())
+        res = await db.execute(stmt)
+        post = res.scalar_one_or_none()
+
+    if not post:
+        raise HTTPException(status_code=404, detail=f"Social post '{post_id}' not found in vault")
+
+    # Fetch comments for this post
+    comm_stmt = select(PostComment).where(PostComment.post_id == post.id).order_by(PostComment.commented_at.asc().nullslast())
+    comm_rows = (await db.execute(comm_stmt)).scalars().all()
+
+    # Fetch engagement history snapshots
+    eng_stmt = select(EngagementHistory).where(EngagementHistory.post_id == post.id).order_by(EngagementHistory.snapshot_at.asc())
+    eng_rows = (await db.execute(eng_stmt)).scalars().all()
+
+    metrics = post.current_metrics or {}
+    likes_count = metrics.get("likes") or metrics.get("upvotes") or 0
+    shares_count = metrics.get("shares") or metrics.get("retweets") or 0
+    views_count = metrics.get("views") or 0
+    bookmarks_count = metrics.get("bookmarks") or 0
+    quotes_count = metrics.get("quotes") or 0
+    raw_likers = metrics.get("likers") or []
+
+    # Process comments
+    comments_list = []
+    engagers_dict = {}
+    bot_comments_count = 0
+    total_toxicity = 0.0
+
+    for c in comm_rows:
+        tox = c.toxicity_score or 0.0
+        total_toxicity += tox
+        if c.is_bot_suspected:
+            bot_comments_count += 1
+
+        c_dict = {
+            "id": str(c.id),
+            "post_id": str(c.post_id),
+            "investigation_id": str(c.investigation_id),
+            "author_handle": c.author_handle or "Anonymous",
+            "commented_at": c.commented_at.isoformat() if c.commented_at else None,
+            "scraped_at": c.scraped_at.isoformat() if c.scraped_at else None,
+            "comment_text": c.comment_text or "",
+            "sentiment_score": c.sentiment_score,
+            "toxicity_score": c.toxicity_score,
+            "is_bot_suspected": bool(c.is_bot_suspected),
+            "language": c.language or "en",
+            "emotion_scores": c.emotion_scores or {},
+            "primary_emotion": c.primary_emotion,
+        }
+        comments_list.append(c_dict)
+
+        # Track unique commenter/engager
+        handle = (c.author_handle or "Anonymous").strip()
+        if handle and handle != "Anonymous":
+            if handle not in engagers_dict:
+                engagers_dict[handle] = {
+                    "username": handle,
+                    "handle": handle,
+                    "comments_count": 0,
+                    "is_bot_suspected": bool(c.is_bot_suspected),
+                    "toxicity_sum": 0.0,
+                    "last_comment_at": c.commented_at.isoformat() if c.commented_at else None,
+                    "interaction_type": "commented",
+                }
+            engagers_dict[handle]["comments_count"] += 1
+            engagers_dict[handle]["toxicity_sum"] += tox
+            if c.is_bot_suspected:
+                engagers_dict[handle]["is_bot_suspected"] = True
+
+    # Standardize likers list: if raw_likers present, use them
+    likers_list = []
+    for lk in raw_likers:
+        if isinstance(lk, dict):
+            likers_list.append(lk)
+        elif isinstance(lk, str):
+            likers_list.append({
+                "username": lk,
+                "handle": lk,
+                "interaction_type": "liked",
+            })
+
+    engagers_list = list(engagers_dict.values())
+    for eg in engagers_list:
+        if eg["comments_count"] > 0:
+            eg["avg_toxicity"] = round(eg["toxicity_sum"] / eg["comments_count"], 3)
+        del eg["toxicity_sum"]
+
+    # History timeline
+    history_list = []
+    for h in eng_rows:
+        history_list.append({
+            "snapshot_at": h.snapshot_at.isoformat() if h.snapshot_at else None,
+            "views": h.views_count or 0,
+            "likes": h.likes_count or 0,
+            "comments": h.comments_count or 0,
+            "shares": h.shares_count or 0,
+        })
+
+    avg_toxicity = round(total_toxicity / len(comm_rows), 3) if comm_rows else 0.0
+
+    return {
+        "status": "SUCCESS",
+        "post": {
+            "id": str(post.id),
+            "investigation_id": str(post.investigation_id),
+            "platform": post.platform,
+            "post_id": post.post_id,
+            "author_handle": post.author_handle,
+            "author_name": post.author_name,
+            "author_avatar_url": post.author_avatar_url,
+            "post_url": post.post_url,
+            "posted_at": post.posted_at.isoformat() if post.posted_at else None,
+            "scraped_at": post.scraped_at.isoformat() if post.scraped_at else None,
+            "content_text": post.content_text,
+            "media_assets": post.media_assets or [],
+            "current_metrics": metrics,
+            "sentiment_score": post.sentiment_score,
+            "emotion_scores": post.emotion_scores or {},
+            "primary_emotion": post.primary_emotion,
+            "author_demographics": post.author_demographics or {},
+            "likes_count": likes_count,
+            "shares_count": shares_count,
+            "views_count": views_count,
+            "bookmarks_count": bookmarks_count,
+            "quotes_count": quotes_count,
+            "comments_count": len(comments_list) or metrics.get("comments") or 0,
+        },
+        "engagement_summary": {
+            "likes": likes_count,
+            "comments": len(comments_list) or metrics.get("comments") or 0,
+            "shares": shares_count,
+            "views": views_count,
+            "bookmarks": bookmarks_count,
+            "quotes": quotes_count,
+            "bot_comments_count": bot_comments_count,
+            "bot_comment_ratio": round(bot_comments_count / len(comments_list), 3) if comments_list else 0.0,
+            "avg_toxicity": avg_toxicity,
+        },
+        "likers_count": likes_count,
+        "likers": likers_list,
+        "engagers": engagers_list,
+        "comments": comments_list,
+        "engagement_history": history_list,
+    }
 
 
 @router.get("/{investigation_id}")
@@ -500,6 +834,11 @@ async def get_investigation(
     if not inv:
         raise HTTPException(status_code=404, detail="Investigation not found")
 
+    from app.db.models_vault import SocialPost
+    from sqlalchemy import func
+    post_count_stmt = select(func.count(SocialPost.id)).where(SocialPost.investigation_id == inv.id)
+    post_count = (await db.execute(post_count_stmt)).scalar() or 0
+
     if inv.status == "COMPLETED":
         dossier = await cache_manager._build_dossier(db, inv)
         return {
@@ -513,6 +852,7 @@ async def get_investigation(
         "cache_hit": False,
         "investigation_id": str(inv.id),
         "raw_query": inv.raw_query,
+        "post_count": post_count,
         "created_at": inv.created_at.isoformat() if inv.created_at else None,
     }
 
@@ -521,6 +861,7 @@ async def get_investigation(
 async def refresh_investigation(
     investigation_id: str,
     background_tasks: BackgroundTasks,
+    request: Optional[RefreshInvestigationRequest] = None,
     db: AsyncSession = Depends(get_db),
 ):
     """Force re-scrape an existing investigation, bypassing cache."""
@@ -540,12 +881,26 @@ async def refresh_investigation(
     inv.status = "PENDING"
     await db.commit()
 
-    background_tasks.add_task(run_investigation_pipeline, inv.id)
+    engine = request.engine if request else "fast"
+    download_media = request.download_media if request else False
+    max_comments = request.max_comments if request else 10
+    osam_platforms = request.osam_platforms if request else None
+
+    background_tasks.add_task(
+        run_investigation_pipeline,
+        inv.id,
+        engine=engine,
+        download_media=download_media,
+        max_comments=max_comments,
+        osam_platforms=osam_platforms,
+        historical_days=getattr(request, "historical_days", 90) if request else 90,
+    )
 
     return {
         "status": "RESCAN_STARTED",
         "investigation_id": str(inv.id),
-        "message": "Force rescan dispatched. Previous data retained, new data will be appended.",
+        "engine": engine,
+        "message": f"Force rescan dispatched via {engine.upper()} engine. Previous data retained, new data will be appended.",
     }
 
 
@@ -693,6 +1048,7 @@ async def get_vault_records(
     investigation_id: Optional[str] = None,
     platform: Optional[str] = None,
     search: Optional[str] = None,
+    post_id: Optional[str] = None,
     page: int = 1,
     page_size: int = 25,
     db: AsyncSession = Depends(get_db),
@@ -729,11 +1085,19 @@ async def get_vault_records(
 
         total = (await db.execute(count_stmt)).scalar() or 0
         rows = (await db.execute(stmt)).scalars().all()
-        for r in rows:
-            art_c = (await db.execute(select(func.count(NewsArticle.id)).where(NewsArticle.investigation_id == r.id))).scalar() or 0
-            post_c = (await db.execute(select(func.count(SocialPost.id)).where(SocialPost.investigation_id == r.id))).scalar() or 0
-            node_c = (await db.execute(select(func.count(KnowledgeNode.id)).where(KnowledgeNode.investigation_id == r.id))).scalar() or 0
+        inv_ids = [r.id for r in rows]
+        if inv_ids:
+            art_counts_stmt = select(NewsArticle.investigation_id, func.count(NewsArticle.id)).where(NewsArticle.investigation_id.in_(inv_ids)).group_by(NewsArticle.investigation_id)
+            post_counts_stmt = select(SocialPost.investigation_id, func.count(SocialPost.id)).where(SocialPost.investigation_id.in_(inv_ids)).group_by(SocialPost.investigation_id)
+            node_counts_stmt = select(KnowledgeNode.investigation_id, func.count(KnowledgeNode.id)).where(KnowledgeNode.investigation_id.in_(inv_ids)).group_by(KnowledgeNode.investigation_id)
 
+            art_map = dict((await db.execute(art_counts_stmt)).all())
+            post_map = dict((await db.execute(post_counts_stmt)).all())
+            node_map = dict((await db.execute(node_counts_stmt)).all())
+        else:
+            art_map, post_map, node_map = {}, {}, {}
+
+        for r in rows:
             records.append({
                 "id": str(r.id),
                 "raw_query": r.raw_query,
@@ -741,9 +1105,9 @@ async def get_vault_records(
                 "status": r.status,
                 "created_at": r.created_at.isoformat() if r.created_at else None,
                 "last_scraped_at": r.last_scraped_at.isoformat() if r.last_scraped_at else None,
-                "article_count": art_c,
-                "post_count": post_c,
-                "entity_count": node_c,
+                "article_count": art_map.get(r.id, 0),
+                "post_count": post_map.get(r.id, 0),
+                "entity_count": node_map.get(r.id, 0),
                 "has_executive_brief": bool(r.executive_brief),
             })
 
@@ -769,7 +1133,16 @@ async def get_vault_records(
 
         total = (await db.execute(count_stmt)).scalar() or 0
         rows = (await db.execute(stmt)).scalars().all()
+        post_ids = [r.id for r in rows]
+        if post_ids:
+            comm_counts_stmt = select(PostComment.post_id, func.count(PostComment.id)).where(PostComment.post_id.in_(post_ids)).group_by(PostComment.post_id)
+            comm_map = dict((await db.execute(comm_counts_stmt)).all())
+        else:
+            comm_map = {}
+
         for r in rows:
+            comm_cnt = comm_map.get(r.id, 0)
+            metrics = r.current_metrics or {}
             records.append({
                 "id": str(r.id),
                 "investigation_id": str(r.investigation_id),
@@ -782,8 +1155,17 @@ async def get_vault_records(
                 "posted_at": r.posted_at.isoformat() if r.posted_at else None,
                 "scraped_at": r.scraped_at.isoformat() if r.scraped_at else None,
                 "content_text": r.content_text,
-                "current_metrics": r.current_metrics or {},
+                "media_assets": r.media_assets or [],
+                "current_metrics": metrics,
                 "sentiment_score": r.sentiment_score,
+                "emotion_scores": r.emotion_scores or {},
+                "primary_emotion": r.primary_emotion,
+                "author_demographics": r.author_demographics or {},
+                "comments_count": comm_cnt or metrics.get("comments", 0),
+                "likes_count": metrics.get("likes") or metrics.get("upvotes") or 0,
+                "shares_count": metrics.get("shares") or metrics.get("retweets") or 0,
+                "views_count": metrics.get("views") or 0,
+                "likers": metrics.get("likers") or [],
             })
 
     elif table == "news_articles":
@@ -825,6 +1207,13 @@ async def get_vault_records(
         if inv_uuid:
             stmt = stmt.where(PostComment.investigation_id == inv_uuid)
             count_stmt = count_stmt.where(PostComment.investigation_id == inv_uuid)
+        if post_id and post_id.strip():
+            try:
+                p_uuid = uuid.UUID(post_id.strip())
+                stmt = stmt.where(PostComment.post_id == p_uuid)
+                count_stmt = count_stmt.where(PostComment.post_id == p_uuid)
+            except ValueError:
+                pass
         if search and search.strip():
             s = f"%{search.strip()}%"
             cond = (
@@ -833,7 +1222,7 @@ async def get_vault_records(
             )
             stmt = stmt.where(cond)
             count_stmt = count_stmt.where(cond)
-        stmt = stmt.order_by(desc(PostComment.scraped_at)).offset(offset).limit(page_size)
+        stmt = stmt.order_by(PostComment.commented_at.asc().nullslast(), desc(PostComment.scraped_at)).offset(offset).limit(page_size)
 
         total = (await db.execute(count_stmt)).scalar() or 0
         rows = (await db.execute(stmt)).scalars().all()
@@ -850,6 +1239,8 @@ async def get_vault_records(
                 "toxicity_score": r.toxicity_score,
                 "is_bot_suspected": r.is_bot_suspected,
                 "language": r.language,
+                "emotion_scores": r.emotion_scores,
+                "primary_emotion": r.primary_emotion,
             })
 
     elif table == "knowledge_nodes":

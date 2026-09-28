@@ -712,7 +712,16 @@ async def get_cookie_leases():
     """Return real-time snapshot of CookiePool lease locks and cooldown states."""
     from utils.cookie_pool import global_cookie_pool
     global_cookie_pool.discover_cookies()
-    return global_cookie_pool.get_status()
+    raw_status = global_cookie_pool.get_status()
+    flattened = []
+    for plat, items in raw_status.items():
+        if plat == "leases":
+            continue
+        for item in items:
+            flattened.append({**item, "platform": plat, "filename": item.get("path") or item.get("name")})
+    res = dict(raw_status)
+    res["leases"] = flattened
+    return res
 
 
 # ── WebSocket ─────────────────────────────────────────
@@ -1401,22 +1410,28 @@ async def serve_media(path: str):
 async def list_cookies():
     """List all cookie files grouped by platform with metadata."""
     if not COOKIES_DIR.exists():
-        return {}
+        return {"cookies": []}
 
     result = {}
+    flattened = []
     for platform_dir in sorted(COOKIES_DIR.iterdir()):
         if platform_dir.is_dir():
             files = []
             for f in sorted(platform_dir.iterdir()):
                 if f.is_file() and f.suffix == ".txt":
                     stat = f.stat()
-                    files.append({
+                    file_info = {
                         "name": f.name,
+                        "filename": f.name,
+                        "platform": platform_dir.name,
                         "size_bytes": stat.st_size,
                         "modified": datetime.fromtimestamp(stat.st_mtime).isoformat()
-                    })
+                    }
+                    files.append(file_info)
+                    flattened.append(file_info)
             if files:
                 result[platform_dir.name] = files
+    result["cookies"] = flattened
     return result
 
 

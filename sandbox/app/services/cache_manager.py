@@ -4,10 +4,13 @@ Handles query normalization, cache TTL verification, and instant dossier retriev
 If a query was already investigated within the TTL window, returns the full
 intelligence payload from PostgreSQL in < 200ms without re-scraping.
 """
+import logging
 import re
 import uuid
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+
+logger = logging.getLogger("trinetra.cache")
 
 from sqlalchemy import select, func
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -66,11 +69,12 @@ class InvestigationCacheManager:
         self.ttl_hours = ttl_hours or config.CACHE_TTL_HOURS
 
     async def find_cached(
-        self, session: AsyncSession, raw_query: str
+        self, session: AsyncSession, raw_query: str, engine: Optional[str] = None
     ) -> Optional[dict]:
         """
         Check if a fresh investigation exists for this query.
         Returns a complete dossier dict if cache hit, None if miss.
+        If engine == 'osam', only returns a cache hit if an Osam-completed investigation exists.
         """
         norm = normalize_query(raw_query)
         cutoff = datetime.now(timezone.utc) - timedelta(hours=self.ttl_hours)
@@ -83,16 +87,27 @@ class InvestigationCacheManager:
                 Investigation.last_scraped_at > cutoff,
             )
             .order_by(Investigation.last_scraped_at.desc())
-            .limit(1)
         )
         result = await session.execute(stmt)
-        investigation = result.scalar_one_or_none()
+        candidates = result.scalars().all()
 
-        if investigation is None:
+        if not candidates:
             return None
 
+        target_inv = None
+        if engine == "osam":
+            for inv in candidates:
+                dt = inv.dissemination_timeline or {}
+                if dt.get("engine") == "osam" or (inv.raw_query and "osam" in inv.raw_query.lower()):
+                    target_inv = inv
+                    break
+            if not target_inv:
+                return None  # Trigger fresh Osam fleet scrape
+        else:
+            target_inv = candidates[0]
+
         # Load the full dossier
-        return await self._build_dossier(session, investigation)
+        return await self._build_dossier(session, target_inv)
 
     async def create_investigation(
         self, session: AsyncSession, raw_query: str
@@ -197,6 +212,102 @@ class InvestigationCacheManager:
                 timeline["thematic_clusters"] = thematic_clusters
                 investigation.dissemination_timeline = timeline
                 await session.commit()
+
+        # Dynamic On-Demand Synthesis: if executive brief or knowledge graph is missing for a populated dossier, synthesize now (never interrupt in-flight pipelines)
+        if (not investigation.executive_brief or not investigation.knowledge_graph_data) and (posts or articles) and investigation.status not in ("STARTED", "SCRAPING", "ANALYZING"):
+            try:
+                from app.services.analysis.graph_builder import graph_builder
+                from app.services.analysis.temporal_analyzer import temporal_analyzer
+                from app.services.analysis.topic_clusterer import topic_clusterer
+                from app.services.analysis.comment_analyzer import comment_analyzer
+                from app.services.analysis.rag_engine import rag_engine
+                from app.scrapers.news.news_engine import news_engine
+                from app.scrapers.dork.dork_engine import dork_engine
+
+                clean_q = investigation.raw_query.replace("Target Deep Scrape:", "").replace("Fleet Scrape:", "").strip(" '\"()@#")
+
+                # Fetch wire news if 0 articles exist
+                if len(articles) == 0 and len(clean_q) > 2:
+                    try:
+                        raw_news = await news_engine.search_google_news_rss(clean_q, limit=5)
+                        for a in raw_news:
+                            na = NewsArticle(
+                                investigation_id=inv_id,
+                                title=a.get("title", ""),
+                                url=a.get("url", ""),
+                                publisher_domain=a.get("publisher_domain"),
+                                published_at=a.get("published_at"),
+                                summary=a.get("summary"),
+                            )
+                            session.add(na)
+                        await session.flush()
+                        news_res = await session.execute(
+                            select(NewsArticle).where(NewsArticle.investigation_id == inv_id)
+                        )
+                        articles = news_res.scalars().all()
+                    except Exception as ne:
+                        logger.debug("Supplemental news fetch error: %s", ne)
+
+                # Fetch dork artifacts if missing
+                if not dork_artifacts and len(clean_q) > 2:
+                    try:
+                        dork_artifacts = await dork_engine.execute_dork_matrix(
+                            [f"{clean_q} filetype:pdf", f"{clean_q} site:gov.in"], max_results_per_dork=3
+                        )
+                        timeline["dork_artifacts"] = dork_artifacts
+                    except Exception as de:
+                        logger.debug("Supplemental dork error: %s", de)
+
+                art_dicts = [{"id": str(a.id), "title": a.title, "url": a.url, "publisher_domain": a.publisher_domain, "summary": a.summary} for a in articles]
+                post_dicts = [{"id": str(p.id), "platform": p.platform, "author_handle": p.author_handle, "content_text": p.content_text, "current_metrics": p.current_metrics, "sentiment_score": p.sentiment_score} for p in posts]
+                comm_dicts = [{"id": str(c.id), "author_handle": c.author_handle, "comment_text": c.comment_text, "sentiment_score": c.sentiment_score} for c in comments]
+
+                sentiment_overview = comment_analyzer.analyze_comment_corpus(comm_dicts)
+                temporal_dynamics = temporal_analyzer.analyze_timeline(art_dicts, post_dicts, comm_dicts, bucket_hours=4)
+                graph_data = graph_builder.build_graph(clean_q, art_dicts, post_dicts, [])
+                thematic_clusters = topic_clusterer.cluster_investigation(clean_q, art_dicts, post_dicts, dork_artifacts)
+
+                brief = await rag_engine.generate_brief(
+                    clean_q,
+                    art_dicts,
+                    post_dicts,
+                    sentiment_overview,
+                    temporal_dynamics,
+                    dork_artifacts=dork_artifacts,
+                )
+
+                # Persist nodes and edges to DB if none exist
+                if not nodes and graph_data.get("nodes"):
+                    for n in graph_data["nodes"]:
+                        session.add(KnowledgeNode(
+                            investigation_id=inv_id,
+                            node_id=n["id"],
+                            label=n["label"],
+                            category=n["category"],
+                            degree=n["degree"],
+                            extra_data=n.get("metadata"),
+                        ))
+                    for e in graph_data.get("edges", []):
+                        session.add(KnowledgeEdge(
+                            investigation_id=inv_id,
+                            source_node_id=e["source"],
+                            target_node_id=e["target"],
+                            relation=e["relation"],
+                            weight=e["weight"],
+                        ))
+
+                timeline["thematic_clusters"] = thematic_clusters
+                investigation.status = "COMPLETED"
+                investigation.executive_brief = brief
+                investigation.sentiment_overview = sentiment_overview
+                investigation.temporal_dynamics = temporal_dynamics
+                investigation.dissemination_timeline = timeline
+                investigation.knowledge_graph_data = graph_data
+                await session.commit()
+                logger.info("Self-healing synthesis completed and persisted for investigation %s", inv_id)
+
+            except Exception as se:
+                logger.warning("Self-healing synthesis failed for %s: %s", inv_id, se)
 
         return {
             "investigation": {

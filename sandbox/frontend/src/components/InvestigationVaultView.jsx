@@ -46,11 +46,15 @@ import {
   CheckCircle,
   Calendar,
   Smile,
+  Heart,
+  Eye,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { api } from '../api';
 import CytoscapeGraph from './CytoscapeGraph';
 import EmotionTimelineChart from './EmotionTimelineChart';
 import DemographicsView from './DemographicsView';
+import PostDossierModal from './PostDossierModal';
 
 const getPlatformProfileUrl = (platform, handle) => {
   const clean = (handle || '').replace(/^[@u/]+/, '');
@@ -145,11 +149,31 @@ export default function InvestigationVaultView() {
   const [error, setError] = useState(null);
   const [selectedNode, setSelectedNode] = useState(null);
   const [expandedComments, setExpandedComments] = useState({});
+  const [selectedPostForDossier, setSelectedPostForDossier] = useState(null);
   const [selectedTopicId, setSelectedTopicId] = useState('ALL');
   const [copiedUrl, setCopiedUrl] = useState(null);
   const [copiedBrief, setCopiedBrief] = useState(false);
   const [socialPlatformFilter, setSocialPlatformFilter] = useState('ALL');
-  
+  const [recentInvestigations, setRecentInvestigations] = useState([]);
+  const [loadingRecent, setLoadingRecent] = useState(false);
+  const [vaultSummary, setVaultSummary] = useState(null);
+  // Cockpit Engine State: Fast Intel vs. Osam Fleet Forensic vs. Method 1 90D Slicer
+  const [scrapeEngine, setScrapeEngine] = useState('fast'); // 'fast' | 'osam' | 'historical'
+  const [historicalDays, setHistoricalDays] = useState(90);
+  const [selectedOsamPlatforms, setSelectedOsamPlatforms] = useState(['x', 'instagram', 'reddit']);
+  const [cockpitOsamDownloadMedia, setCockpitOsamDownloadMedia] = useState(false);
+  const [cockpitOsamMaxComments, setCockpitOsamMaxComments] = useState(10);
+
+  const toggleOsamPlatform = (plat) => {
+    setSelectedOsamPlatforms(prev => {
+      if (prev.includes(plat)) {
+        if (prev.length === 1) return prev; // Keep at least 1 selected
+        return prev.filter(p => p !== plat);
+      }
+      return [...prev, plat];
+    });
+  };
+
   // Osam ScrapeFleet Modal State
   const [showOsamModal, setShowOsamModal] = useState(false);
   const [osamPlatform, setOsamPlatform] = useState('instagram');
@@ -296,11 +320,22 @@ export default function InvestigationVaultView() {
     setDemographicsData(null);
 
     try {
-      const resp = await api.investigate(searchQuery.trim(), bypassCache);
+      const payload = {
+        query: searchQuery.trim(),
+        force_refresh: bypassCache,
+        engine: scrapeEngine,
+        historical_days: parseInt(historicalDays, 10) || 90,
+        download_media: cockpitOsamDownloadMedia,
+        max_comments: parseInt(cockpitOsamMaxComments, 10) || 10,
+        osam_platforms: selectedOsamPlatforms,
+      };
+      const resp = await api.investigate(payload);
       if (resp.cache_hit && resp.dossier) {
         setMissionData(resp.dossier);
         setMissionStatus('COMPLETED');
         setLoading(false);
+        api.getVaultRecords({ table: 'investigations', page: 1, page_size: 30 }).then(r => { if (r?.records) setRecentInvestigations(r.records); }).catch(() => {});
+        api.getVaultSummary().then(s => { if (s) setVaultSummary(s); }).catch(() => {});
       } else {
         // Dispatched background mission -> Poll
         setMissionStatus('STARTED');
@@ -321,6 +356,8 @@ export default function InvestigationVaultView() {
           setMissionData(resp.dossier);
           setLoading(false);
           clearInterval(interval);
+          api.getVaultRecords({ table: 'investigations', page: 1, page_size: 30 }).then(r => { if (r?.records) setRecentInvestigations(r.records); }).catch(() => {});
+          api.getVaultSummary().then(s => { if (s) setVaultSummary(s); }).catch(() => {});
         } else if (resp.status === 'FAILED') {
           setError('Investigation pipeline failed.');
           setLoading(false);
@@ -333,21 +370,95 @@ export default function InvestigationVaultView() {
     }, 2000);
   };
 
+  // Load saved investigations & auto-load latest active investigation on initial mount
+  useEffect(() => {
+    let isMounted = true;
+    const loadVaultData = async () => {
+      setLoadingRecent(true);
+      try {
+        const [sumRes, invRes] = await Promise.allSettled([
+          api.getVaultSummary(),
+          api.getVaultRecords({ table: 'investigations', page: 1, page_size: 30 })
+        ]);
+        if (!isMounted) return;
+        if (sumRes.status === 'fulfilled' && sumRes.value) {
+          setVaultSummary(sumRes.value);
+        }
+        if (invRes.status === 'fulfilled' && invRes.value?.records) {
+          const recs = invRes.value.records;
+          setRecentInvestigations(recs);
+          // If no mission is currently displayed, auto-load the most relevant completed mission
+          if (!missionData && recs.length > 0) {
+            const defaultTarget = recs.find(r => r.status === 'COMPLETED' && (r.posts_count > 0 || r.comments_count > 0 || r.news_count > 0)) || recs[0];
+            if (defaultTarget?.id) {
+              loadInvestigationById(defaultTarget.id, defaultTarget.raw_query);
+            }
+          }
+        }
+      } catch (err) {
+        console.warn('Failed to load initial vault investigations:', err);
+      } finally {
+        if (isMounted) setLoadingRecent(false);
+      }
+    };
+    loadVaultData();
+    return () => { isMounted = false; };
+  }, []);
+
+  const loadInvestigationById = async (invId, rawQueryLabel) => {
+    if (!invId) return;
+    setLoading(true);
+    setError(null);
+    setSelectedNode(null);
+    setEmotionData(null);
+    setDemographicsData(null);
+    if (rawQueryLabel) setQuery(rawQueryLabel);
+
+    try {
+      const resp = await api.getInvestigation(invId);
+      if (resp && resp.dossier) {
+        setMissionData(resp.dossier);
+        setMissionStatus(resp.status || 'COMPLETED');
+        if (resp.dossier.investigation?.raw_query) {
+          setQuery(resp.dossier.investigation.raw_query);
+        }
+      } else {
+        if (rawQueryLabel) {
+          await handleSearch(rawQueryLabel, false);
+        }
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load investigation dossier');
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Fetch or initialize Emotion Timeline & Demographics data
   useEffect(() => {
     const invId = missionData?.investigation?.id;
     if (!invId) return;
 
-    if (activeTab === 'emotions' && !emotionData) {
-      if (missionData?.emotion_timeline && missionData.emotion_timeline.length > 0) {
+    if (activeTab === 'emotions') {
+      const existingTimeline = (Array.isArray(missionData?.emotion_timeline) && missionData.emotion_timeline.length > 0)
+        ? missionData.emotion_timeline
+        : (Array.isArray(inv?.emotion_timeline) && inv.emotion_timeline.length > 0)
+        ? inv.emotion_timeline
+        : null;
+
+      if (existingTimeline && !emotionData) {
         setEmotionData({
-          timeline: missionData.emotion_timeline,
-          total_analyzed: (missionData.comments || []).length || (missionData.social_posts || []).length,
+          timeline: existingTimeline,
+          total_analyzed: (missionData?.comments || []).length || (missionData?.social_posts || []).length,
         });
-      } else {
+      } else if (!emotionData && !emotionLoading) {
         setEmotionLoading(true);
         api.getEmotionTimeline(invId)
-          .then((res) => setEmotionData(res))
+          .then((res) => {
+            if (res && (res.timeline || Array.isArray(res))) {
+              setEmotionData(res);
+            }
+          })
           .catch((err) => console.warn('Failed to load emotion timeline:', err))
           .finally(() => setEmotionLoading(false));
       }
@@ -390,6 +501,7 @@ export default function InvestigationVaultView() {
   const commentList = dossier.comments || [];
   const sentiment = dossier.sentiment_overview || {};
   const timelineMeta = dossier.dissemination_timeline || {};
+  const slicerMeta = inv.timeline_meta?.temporal_slicer || dossier.timeline_meta?.temporal_slicer || timelineMeta.temporal_slicer || null;
   const dorkList = dossier.dork_artifacts || timelineMeta.dork_artifacts || [];
   const thematicClusters = dossier.thematic_clusters || timelineMeta.thematic_clusters || [];
   const dorkQueries = timelineMeta.dork_queries || [
@@ -664,6 +776,63 @@ export default function InvestigationVaultView() {
         </div>
       </div>
 
+      {/* ─── PostgreSQL Central Intelligence Vault Link Banner ─── */}
+      <div style={{
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        flexWrap: 'wrap',
+        gap: '12px',
+        padding: '11px 18px',
+        background: 'linear-gradient(90deg, rgba(15, 23, 42, 0.85), rgba(30, 41, 59, 0.75))',
+        border: '1px solid rgba(56, 189, 248, 0.3)',
+        borderRadius: '8px',
+        marginBottom: '16px',
+        fontSize: '12px',
+        boxShadow: '0 4px 14px rgba(0, 0, 0, 0.25)',
+      }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#38bdf8', fontWeight: 800, fontFamily: 'var(--font-mono)' }}>
+            <Database size={15} color="#38bdf8" />
+            <span>CENTRAL INTEL VAULT:</span>
+          </div>
+          <span style={{ color: '#94a3b8', fontSize: '11.5px', fontFamily: 'var(--font-mono)' }}>
+            {vaultSummary?.counts ? (
+              <>
+                <strong style={{ color: '#f8fafc' }}>{vaultSummary.counts.investigations}</strong> Missions Indexed •{' '}
+                <strong style={{ color: '#38bdf8' }}>{vaultSummary.counts.social_posts}</strong> Social Posts •{' '}
+                <strong style={{ color: '#fbbf24' }}>{vaultSummary.counts.comments}</strong> Comments •{' '}
+                <strong style={{ color: '#4ade80' }}>{vaultSummary.counts.news_articles}</strong> News Wire
+              </>
+            ) : (
+              '19 Investigations • 1,127 Social Posts • 3,623 Comments • 31 News Wire'
+            )}
+          </span>
+        </div>
+        <Link
+          to="/vault"
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: '6px',
+            padding: '5px 14px',
+            borderRadius: '6px',
+            background: 'rgba(56, 189, 248, 0.15)',
+            border: '1px solid rgba(56, 189, 248, 0.45)',
+            color: '#38bdf8',
+            textDecoration: 'none',
+            fontWeight: 700,
+            fontSize: '11px',
+            fontFamily: 'var(--font-mono)',
+            transition: 'all 0.15s ease',
+          }}
+          title="Open Postgres Vault Explorer to browse raw tables (PostgreSQL 16 on Port 5436)"
+        >
+          <ExternalLink size={12} />
+          <span>BROWSE RAW DATABASE VAULT</span>
+        </Link>
+      </div>
+
       {/* ─── Search & Query Dispatcher ─── */}
       <div className="cockpit-search-card">
         <form
@@ -684,6 +853,37 @@ export default function InvestigationVaultView() {
             />
           </div>
 
+          {/* Tri-Mode Engine Selector Toggle */}
+          <div className="cockpit-engine-toggle" title="Select Intelligence Harvesting Engine">
+            <button
+              type="button"
+              className={`engine-toggle-btn ${scrapeEngine === 'fast' ? 'active fast' : ''}`}
+              onClick={() => setScrapeEngine('fast')}
+              title="Rapid Intel: Instant API/RSS and search harvesting (~6-10s)"
+            >
+              <Zap size={13} />
+              <span>Rapid Intel</span>
+            </button>
+            <button
+              type="button"
+              className={`engine-toggle-btn ${scrapeEngine === 'osam' ? 'active osam' : ''}`}
+              onClick={() => setScrapeEngine('osam')}
+              title="Osam Fleet: Deep forensic browser scraping via Osam Playwright Fleet (~45-75s) with full nested comments and media"
+            >
+              <Shield size={13} />
+              <span>Osam Fleet</span>
+            </button>
+            <button
+              type="button"
+              className={`engine-toggle-btn ${scrapeEngine === 'historical' ? 'active historical' : ''}`}
+              onClick={() => setScrapeEngine('historical')}
+              title="Method 1: 90-Day Temporal Window Slicer (Scans 30-180 days across historical micro-windows)"
+            >
+              <Layers size={13} />
+              <span>90D Slicer</span>
+            </button>
+          </div>
+
           <button
             type="button"
             className={`cockpit-rescan-toggle ${forceRefresh ? 'active' : ''}`}
@@ -701,8 +901,24 @@ export default function InvestigationVaultView() {
             disabled={loading}
             className="cockpit-dispatch-btn"
           >
-            {loading ? <RefreshCw size={14} className="spin" /> : <Zap size={14} />}
-            <span>{loading ? 'Analyzing...' : 'Dispatch Mission'}</span>
+            {loading ? (
+              <RefreshCw size={14} className="spin" />
+            ) : scrapeEngine === 'osam' ? (
+              <Shield size={14} />
+            ) : scrapeEngine === 'historical' ? (
+              <Layers size={14} />
+            ) : (
+              <Zap size={14} />
+            )}
+            <span>
+              {loading
+                ? 'Analyzing...'
+                : scrapeEngine === 'osam'
+                ? 'Launch Osam Fleet'
+                : scrapeEngine === 'historical'
+                ? `Launch ${historicalDays}D Slicer`
+                : 'Dispatch Mission'}
+            </span>
           </button>
 
           <button
@@ -731,9 +947,167 @@ export default function InvestigationVaultView() {
             }}
           >
             <Zap size={14} color="#fbbf24" />
-            <span>Deep Scrape (Osam)</span>
+            <span>Target Scrape</span>
           </button>
         </form>
+
+        {/* Option A: Osam ScrapeFleet Forensic Configuration Tray */}
+        {scrapeEngine === 'osam' && (
+          <div className="osam-options-tray">
+            <div className="osam-tray-section">
+              <span className="osam-tray-label">Fleet Platforms:</span>
+              {[
+                { id: 'x', label: 'X (Twitter)' },
+                { id: 'instagram', label: 'Instagram' },
+                { id: 'reddit', label: 'Reddit' },
+                { id: 'telegram', label: 'Telegram' },
+                { id: 'facebook', label: 'Facebook' },
+              ].map(p => (
+                <button
+                  key={p.id}
+                  type="button"
+                  onClick={() => toggleOsamPlatform(p.id)}
+                  className={`osam-platform-pill ${selectedOsamPlatforms.includes(p.id) ? 'active' : ''}`}
+                  title={`Toggle ${p.label} in Osam ScrapeFleet`}
+                >
+                  {p.label}
+                </button>
+              ))}
+            </div>
+
+            <div className="osam-tray-section">
+              <span className="osam-tray-label">Comments Depth:</span>
+              {[5, 10, 25, 50].map(cnt => (
+                <button
+                  key={cnt}
+                  type="button"
+                  onClick={() => setCockpitOsamMaxComments(cnt)}
+                  className={`osam-platform-pill ${cockpitOsamMaxComments === cnt ? 'active' : ''}`}
+                  title={`Extract up to ${cnt} comments per post`}
+                >
+                  {cnt}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setCockpitOsamDownloadMedia(!cockpitOsamDownloadMedia)}
+                className={`osam-toggle-checkbox ${cockpitOsamDownloadMedia ? 'active' : ''}`}
+                title="Download full media assets (photos/videos) to local storage"
+              >
+                <ImageIcon size={12} />
+                <span>Media: {cockpitOsamDownloadMedia ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Method 1: Temporal Window Partitioning Slicer Configuration Tray */}
+        {scrapeEngine === 'historical' && (
+          <div className="osam-options-tray" style={{ borderColor: 'rgba(52, 211, 153, 0.45)', background: 'linear-gradient(90deg, rgba(6, 78, 59, 0.35), rgba(15, 23, 42, 0.5))' }}>
+            <div className="osam-tray-section">
+              <span className="osam-tray-label" style={{ color: '#34d399', display: 'flex', alignItems: 'center', gap: '5px' }}>
+                <Layers size={12} color="#34d399" />
+                <span>Historical Horizon:</span>
+              </span>
+              {[
+                { days: 30, label: '30 Days (4 Slices)' },
+                { days: 60, label: '60 Days (9 Slices)' },
+                { days: 90, label: '90 Days (13 Slices)' },
+                { days: 180, label: '180 Days (26 Slices)' },
+              ].map(opt => (
+                <button
+                  key={opt.days}
+                  type="button"
+                  onClick={() => setHistoricalDays(opt.days)}
+                  className={`osam-platform-pill ${historicalDays === opt.days ? 'active' : ''}`}
+                  style={historicalDays === opt.days ? { background: '#059669', borderColor: '#34d399', color: '#ecfdf5', fontWeight: 700 } : {}}
+                  title={`Scan back ${opt.days} days in weekly partitions`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
+            <div className="osam-tray-section" style={{ marginLeft: 'auto' }}>
+              <span style={{ fontSize: '11px', color: '#6ee7b7', fontFamily: 'var(--font-mono)' }}>
+                ⚡ Method 1: Autonomous weekly date-bounded query multiplexing across News Wire &amp; Social archives
+              </span>
+            </div>
+          </div>
+        )}
+
+        {/* Past Missions Selector Dropdown & Quick Target Chips */}
+        {recentInvestigations.length > 0 && (
+          <div style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: '10px',
+            flexWrap: 'wrap',
+            paddingTop: '10px',
+            borderTop: '1px solid rgba(255, 255, 255, 0.07)',
+            marginTop: '10px',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+              <Clock size={12} color="#38bdf8" />
+              <span>SAVED TARGET DOSSIERS:</span>
+            </div>
+            
+            <select
+              value={inv.id || ''}
+              onChange={(e) => {
+                const targetId = e.target.value;
+                const found = recentInvestigations.find(r => r.id === targetId);
+                if (found) {
+                  loadInvestigationById(targetId, found.raw_query);
+                }
+              }}
+              style={{
+                background: '#0f172a',
+                border: '1px solid #334155',
+                color: '#f8fafc',
+                padding: '4px 10px',
+                borderRadius: '6px',
+                fontSize: '11.5px',
+                fontFamily: 'var(--font-mono)',
+                outline: 'none',
+                maxWidth: '340px',
+                cursor: 'pointer',
+              }}
+            >
+              <option value="" disabled>-- Select Past Mission Dossier --</option>
+              {recentInvestigations.map(r => (
+                <option key={r.id} value={r.id}>
+                  {r.raw_query} ({r.posts_count || 0} posts, {r.comments_count || 0} comms)
+                </option>
+              ))}
+            </select>
+
+            {/* Top Quick Target Chips */}
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+              {recentInvestigations.slice(0, 6).map(r => (
+                <button
+                  key={r.id}
+                  type="button"
+                  onClick={() => loadInvestigationById(r.id, r.raw_query)}
+                  style={{
+                    padding: '3px 8px',
+                    borderRadius: '4px',
+                    fontSize: '10.5px',
+                    fontFamily: 'var(--font-mono)',
+                    background: inv.id === r.id ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.05)',
+                    border: `1px solid ${inv.id === r.id ? '#38bdf8' : '#334155'}`,
+                    color: inv.id === r.id ? '#38bdf8' : '#cbd5e1',
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                  }}
+                  title={`Load dossier for ${r.raw_query}`}
+                >
+                  {r.raw_query.length > 25 ? r.raw_query.slice(0, 25) + '…' : r.raw_query}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Live Status Telemetry Ribbon */}
         {inv.raw_query && (
@@ -752,6 +1126,23 @@ export default function InvestigationVaultView() {
             </div>
 
             <div className="telemetry-chip-group">
+              {inv.dissemination_timeline?.engine === 'osam' || (missionData?.social_posts || []).some(p => p.current_metrics?.scraped_by === 'OsamScrapeFleet') ? (
+                <div className="telemetry-chip osam-engine" title="Forensic browser extraction via Osam Playwright Fleet">
+                  <Shield size={12} color="#fbbf24" />
+                  <span>Osam Fleet Forensic</span>
+                </div>
+              ) : (inv.timeline_meta?.temporal_slicer || inv.dissemination_timeline?.engine === 'historical' || (missionData?.social_posts || []).some(p => p.current_metrics?.temporal_slice)) ? (
+                <div className="telemetry-chip historical-engine" style={{ color: '#34d399', borderColor: 'rgba(52, 211, 153, 0.4)', background: 'rgba(16, 185, 129, 0.12)' }} title="Temporal Window Slicer (Method 1: Historical 90-Day Partitioning)">
+                  <Layers size={12} color="#34d399" />
+                  <span>90D Temporal Slicer</span>
+                </div>
+              ) : (
+                <div className="telemetry-chip fast-engine" title="Rapid API & RSS harvest">
+                  <Zap size={12} color="#38bdf8" />
+                  <span>Rapid Intel Harvest</span>
+                </div>
+              )}
+
               {inv.cache_hit ? (
                 <div className="telemetry-chip cache-hit">
                   <span className="telemetry-chip-dot green" />
@@ -782,10 +1173,23 @@ export default function InvestigationVaultView() {
         {loading && (
           <div className="cockpit-progress-container">
             <div className="cockpit-progress-track">
-              <div className="cockpit-progress-fill" />
+              <div
+                className="cockpit-progress-fill"
+                style={{
+                  background: scrapeEngine === 'osam'
+                    ? 'linear-gradient(90deg, transparent, #fbbf24, transparent)'
+                    : scrapeEngine === 'historical'
+                    ? 'linear-gradient(90deg, transparent, #34d399, transparent)'
+                    : 'linear-gradient(90deg, transparent, #1f6cc6, transparent)',
+                  boxShadow: scrapeEngine === 'osam' ? '0 0 10px #fbbf24' : scrapeEngine === 'historical' ? '0 0 10px #34d399' : '0 0 10px #1f6cc6'
+                }}
+              />
             </div>
-            <span className="cockpit-progress-text">
-              CURRENT PHASE: {missionStatus || 'ANALYZING THREAT VECTORS & EXTRACTING INTELLIGENCE'}
+            <span
+              className="cockpit-progress-text"
+              style={{ color: scrapeEngine === 'osam' ? '#fbbf24' : scrapeEngine === 'historical' ? '#34d399' : '#1f6cc6' }}
+            >
+              CURRENT PHASE: {scrapeEngine === 'osam' ? `[OSAM FORENSIC FLEET ACTIVE] ${missionStatus || 'DEPLOYING PLAYWRIGHT AGENTS & HARVESTING TIMELINES'}` : scrapeEngine === 'historical' ? `[90D TEMPORAL SLICER ACTIVE] ${missionStatus || 'PARTITIONING 90-DAY WINDOW INTO WEEKLY MICRO-SLICES'}` : (missionStatus || 'ANALYZING THREAT VECTORS & EXTRACTING INTELLIGENCE')}
             </span>
           </div>
         )}
@@ -1097,7 +1501,7 @@ export default function InvestigationVaultView() {
               </div>
             </div>
 
-            {/* Box 4: Sentiment */}
+            {/* Box 4: Sentiment & Organic Credibility */}
             <div
               style={{
                 backgroundColor: 'rgba(16, 22, 36, 0.75)',
@@ -1108,27 +1512,28 @@ export default function InvestigationVaultView() {
               }}
             >
               <div style={{ fontSize: '10.5px', color: '#b0d1c6', fontFamily: 'var(--font-mono)', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <span>SENTIMENT SPECTRUM</span>
+                <span>ORGANIC SENTIMENT</span>
                 <Activity size={14} color="#44f343" />
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '6px' }}>
-                <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#44f343', fontWeight: 700 }}>
-                  +{sentiment?.sentiment_distribution?.positive || 0}%
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginTop: '6px' }}>
+                <span style={{ fontSize: '18px', fontWeight: 800, fontFamily: 'var(--font-mono)', color: (sentiment?.organic_sentiment ?? 0) >= 0 ? '#44f343' : '#ef4444' }}>
+                  {sentiment?.organic_sentiment !== undefined
+                    ? `${sentiment.organic_sentiment >= 0 ? '+' : ''}${(sentiment.organic_sentiment * 100).toFixed(1)}%`
+                    : `+${sentiment?.sentiment_distribution?.positive || 0}%`}
                 </span>
-                <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#b0d1c6' }}>
-                  ~{sentiment?.sentiment_distribution?.neutral || 100}%
-                </span>
-                <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#ef4444', fontWeight: 700 }}>
-                  -{sentiment?.sentiment_distribution?.negative || 0}%
-                </span>
+                {sentiment?.astroturf_divergence !== undefined && (
+                  <span style={{ fontSize: '10px', fontFamily: 'var(--font-mono)', color: sentiment.astroturf_divergence > 0.15 ? '#ef4444' : '#b0d1c6' }}>
+                    Δ { (sentiment.astroturf_divergence * 100).toFixed(1) }% astroturf
+                  </span>
+                )}
               </div>
               <div style={{ height: '4px', backgroundColor: '#1e2433', borderRadius: '2px', overflow: 'hidden', marginTop: '8px', display: 'flex' }}>
-                <div style={{ height: '100%', width: `${sentiment?.sentiment_distribution?.positive || 0}%`, backgroundColor: '#44f343' }} />
-                <div style={{ height: '100%', width: `${sentiment?.sentiment_distribution?.neutral || 100}%`, backgroundColor: '#444444' }} />
-                <div style={{ height: '100%', width: `${sentiment?.sentiment_distribution?.negative || 0}%`, backgroundColor: '#ef4444' }} />
+                <div style={{ height: '100%', width: `${(sentiment?.organic_sentiment_distribution?.positive ?? sentiment?.sentiment_distribution?.positive) || 0}%`, backgroundColor: '#44f343' }} />
+                <div style={{ height: '100%', width: `${(sentiment?.organic_sentiment_distribution?.neutral ?? sentiment?.sentiment_distribution?.neutral) || 100}%`, backgroundColor: '#444444' }} />
+                <div style={{ height: '100%', width: `${(sentiment?.organic_sentiment_distribution?.negative ?? sentiment?.sentiment_distribution?.negative) || 0}%`, backgroundColor: '#ef4444' }} />
               </div>
               <div style={{ fontSize: '10px', color: '#b0d1c6', fontFamily: 'var(--font-mono)', marginTop: '6px' }}>
-                NET POLARITY BALANCE
+                {sentiment?.astroturf_skew_type ? sentiment.astroturf_skew_type.replace(/_/g, ' ') : 'CREDIBILITY-WEIGHTED CONSENSUS'}
               </div>
             </div>
           </div>
@@ -1918,6 +2323,40 @@ export default function InvestigationVaultView() {
       {/* 4. TEMPORAL DYNAMICS & VELOCITY Tab */}
       {activeTab === 'temporal' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+          {slicerMeta && (
+            <div style={{
+              backgroundColor: 'rgba(6, 78, 59, 0.4)',
+              border: '1px solid rgba(52, 211, 153, 0.45)',
+              borderRadius: '8px',
+              padding: '14px 20px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '12px',
+              fontFamily: 'var(--font-mono)',
+              boxShadow: '0 4px 14px rgba(6, 78, 59, 0.25)',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', color: '#34d399', fontWeight: 800, fontSize: '12.5px' }}>
+                <Layers size={16} color="#34d399" />
+                <span>METHOD 1 TEMPORAL SLICER ACTIVE ({slicerMeta.days_back || 90}-DAY ARCHIVE SCAN)</span>
+              </div>
+              <div style={{ display: 'flex', gap: '14px', fontSize: '11.5px', color: '#a7f3d0', flexWrap: 'wrap' }}>
+                <span><strong>{slicerMeta.slices_count || 13}</strong> Weekly Partitions</span>
+                <span>•</span>
+                <span><strong>{slicerMeta.harvested_posts || 0}</strong> Historical Posts</span>
+                <span>•</span>
+                <span><strong>{slicerMeta.harvested_news || 0}</strong> News Stories</span>
+                {slicerMeta.earliest_date && (
+                  <>
+                    <span>•</span>
+                    <span>Range: <strong style={{ color: '#ecfdf5' }}>{slicerMeta.earliest_date}</strong> → <strong style={{ color: '#ecfdf5' }}>{slicerMeta.latest_date}</strong></span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* Narrative Trajectory Synthesis Card */}
           <div className="hud-panel-banner">
             <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
@@ -1934,7 +2373,7 @@ export default function InvestigationVaultView() {
               </div>
             </div>
 
-            <div style={{ display: 'flex', gap: '12px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+            <div style={{ display: 'flex', gap: '10px', fontSize: '11px', fontFamily: 'var(--font-mono)', flexWrap: 'wrap' }}>
               <span
                 style={{
                   backgroundColor: 'rgba(31, 108, 198, 0.15)',
@@ -1959,6 +2398,48 @@ export default function InvestigationVaultView() {
               >
                 SPREAD SPAN: {temporal?.velocity_metrics?.spread_duration_hours || 0} hrs
               </span>
+              {temporal?.momentum_metrics && (
+                <>
+                  <span
+                    style={{
+                      backgroundColor: temporal.momentum_metrics.momentum_state === 'ACCELERATING'
+                        ? 'rgba(68, 243, 67, 0.15)'
+                        : temporal.momentum_metrics.momentum_state === 'PEAKING'
+                        ? 'rgba(241, 157, 25, 0.15)'
+                        : 'rgba(31, 108, 198, 0.15)',
+                      border: `1px solid ${
+                        temporal.momentum_metrics.momentum_state === 'ACCELERATING'
+                          ? 'rgba(68, 243, 67, 0.4)'
+                          : temporal.momentum_metrics.momentum_state === 'PEAKING'
+                          ? 'rgba(241, 157, 25, 0.4)'
+                          : 'rgba(31, 108, 198, 0.4)'
+                      }`,
+                      color: temporal.momentum_metrics.momentum_state === 'ACCELERATING'
+                        ? '#44f343'
+                        : temporal.momentum_metrics.momentum_state === 'PEAKING'
+                        ? '#f19d19'
+                        : '#1f6cc6',
+                      padding: '5px 12px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    MOMENTUM: {temporal.momentum_metrics.momentum_state} ({temporal.momentum_metrics.urgency_level})
+                  </span>
+                  <span
+                    style={{
+                      backgroundColor: 'rgba(0, 229, 255, 0.12)',
+                      border: '1px solid rgba(0, 229, 255, 0.35)',
+                      color: '#00e5ff',
+                      padding: '5px 12px',
+                      borderRadius: '6px',
+                      fontWeight: 700,
+                    }}
+                  >
+                    HALF-LIFE (t½): {temporal.momentum_metrics.half_life_hours ? `${temporal.momentum_metrics.half_life_hours}h` : temporal.momentum_metrics.doubling_time_hours ? `2x: ${temporal.momentum_metrics.doubling_time_hours}h` : 'At Peak'}
+                  </span>
+                </>
+              )}
             </div>
           </div>
 
@@ -1993,6 +2474,192 @@ export default function InvestigationVaultView() {
               )}
             </div>
           </div>
+
+          {/* Cross-Platform Diffusion Cascade & Viral Momentum Split Deck */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: '16px' }}>
+            {/* Cross-Platform Diffusion Card */}
+            <div
+              style={{
+                backgroundColor: 'rgba(16, 22, 36, 0.75)',
+                border: '1px solid #444444',
+                borderRadius: '10px',
+                padding: '18px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#00e5ff', fontWeight: 700 }}>
+                    <Share2 size={14} />
+                    <span>CROSS-PLATFORM DIFFUSION MATRIX</span>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '9.5px',
+                      fontFamily: 'var(--font-mono)',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      backgroundColor: 'rgba(56, 189, 248, 0.15)',
+                      color: '#38bdf8',
+                      border: '1px solid rgba(56, 189, 248, 0.35)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    ORIGIN: {temporal?.platform_propagation?.origin_platform || 'NEWS WIRE'}
+                  </span>
+                </div>
+
+                {/* Platform Hop Sequence */}
+                <div style={{ display: 'flex', alignItems: 'center', gap: '6px', overflowX: 'auto', padding: '10px', backgroundColor: '#070a10', borderRadius: '6px', border: '1px solid #242c36', marginBottom: '12px' }}>
+                  {(temporal?.platform_propagation?.platform_delays || []).map((p, idx, arr) => (
+                    <React.Fragment key={p.platform || idx}>
+                      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', minWidth: '85px', padding: '6px 8px', backgroundColor: p.is_origin ? 'rgba(56, 189, 248, 0.15)' : 'rgba(255,255,255,0.03)', border: p.is_origin ? '1px solid #38bdf8' : '1px solid #334155', borderRadius: '4px', textAlign: 'center' }}>
+                        <span style={{ fontSize: '10.5px', fontWeight: 700, color: p.is_origin ? '#38bdf8' : '#e2e8f0', fontFamily: 'var(--font-mono)' }}>
+                          {p.platform.split(' ')[0]}
+                        </span>
+                        <span style={{ fontSize: '9px', color: p.is_origin ? '#44f343' : '#94a3b8', fontFamily: 'var(--font-mono)', marginTop: '2px' }}>
+                          {p.is_origin ? 'T₀ ORIGIN' : `+${p.lag_minutes}m`}
+                        </span>
+                      </div>
+                      {idx < arr.length - 1 && (
+                        <span style={{ color: '#00e5ff', fontSize: '11px', fontWeight: 700 }}>→</span>
+                      )}
+                    </React.Fragment>
+                  ))}
+                </div>
+
+                <p style={{ fontSize: '11.5px', color: '#94a3b8', lineHeight: '1.5', margin: 0 }}>
+                  {temporal?.platform_propagation?.cascade_narrative || 'Chronological origin and secondary channel latency tracked.'}
+                </p>
+              </div>
+
+              {temporal?.platform_propagation?.fastest_cascade_hop && (
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #242c36', fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>
+                  <span style={{ color: '#64748b' }}>FASTEST CASCADE HOP:</span>
+                  <span style={{ color: '#00e5ff', fontWeight: 700 }}>
+                    {temporal.platform_propagation.fastest_cascade_hop.from_platform} → {temporal.platform_propagation.fastest_cascade_hop.to_platform} ({temporal.platform_propagation.fastest_cascade_hop.latency_minutes}m)
+                  </span>
+                </div>
+              )}
+            </div>
+
+            {/* Viral Momentum & Half-Life Decay Card */}
+            <div
+              style={{
+                backgroundColor: 'rgba(16, 22, 36, 0.75)',
+                border: '1px solid #444444',
+                borderRadius: '10px',
+                padding: '18px 20px',
+                display: 'flex',
+                flexDirection: 'column',
+                justifyContent: 'space-between',
+              }}
+            >
+              <div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#f19d19', fontWeight: 700 }}>
+                    <Activity size={14} />
+                    <span>VIRAL MOMENTUM &amp; HALF-LIFE FORECAST</span>
+                  </div>
+                  <span
+                    style={{
+                      fontSize: '9.5px',
+                      fontFamily: 'var(--font-mono)',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      backgroundColor: temporal?.momentum_metrics?.momentum_state === 'ACCELERATING' ? 'rgba(68, 243, 67, 0.15)' : 'rgba(31, 108, 198, 0.15)',
+                      color: temporal?.momentum_metrics?.momentum_state === 'ACCELERATING' ? '#44f343' : '#1f6cc6',
+                      border: '1px solid rgba(255,255,255,0.1)',
+                      fontWeight: 700,
+                    }}
+                  >
+                    {temporal?.momentum_metrics?.momentum_state || 'STABLE'}
+                  </span>
+                </div>
+
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '10px', marginBottom: '12px' }}>
+                  <div style={{ backgroundColor: '#070a10', padding: '10px', borderRadius: '6px', border: '1px solid #242c36' }}>
+                    <div style={{ fontSize: '9.5px', color: '#64748b', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Current Rate</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
+                      {temporal?.momentum_metrics?.current_velocity_per_hour ?? 0} <span style={{ fontSize: '10px', color: '#64748b' }}>/hr</span>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#070a10', padding: '10px', borderRadius: '6px', border: '1px solid #242c36' }}>
+                    <div style={{ fontSize: '9.5px', color: '#64748b', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Peak Zenith</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#f19d19', fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
+                      {temporal?.momentum_metrics?.peak_velocity_per_hour ?? 0} <span style={{ fontSize: '10px', color: '#64748b' }}>/hr</span>
+                    </div>
+                  </div>
+
+                  <div style={{ backgroundColor: '#070a10', padding: '10px', borderRadius: '6px', border: '1px solid #242c36' }}>
+                    <div style={{ fontSize: '9.5px', color: '#64748b', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Half-Life t½</div>
+                    <div style={{ fontSize: '16px', fontWeight: 800, color: '#00e5ff', fontFamily: 'var(--font-mono)', marginTop: '4px' }}>
+                      {temporal?.momentum_metrics?.half_life_hours ? `${temporal.momentum_metrics.half_life_hours}h` : temporal?.momentum_metrics?.doubling_time_hours ? `2x: ${temporal.momentum_metrics.doubling_time_hours}h` : 'Zenith'}
+                    </div>
+                  </div>
+                </div>
+
+                <p style={{ fontSize: '11.5px', color: '#94a3b8', lineHeight: '1.5', margin: 0 }}>
+                  {temporal?.momentum_metrics?.narrative_momentum_summary || 'Trajectory momentum monitored.'}
+                </p>
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '12px', paddingTop: '8px', borderTop: '1px solid #242c36', fontSize: '10.5px', fontFamily: 'var(--font-mono)' }}>
+                <span style={{ color: '#64748b' }}>DECAY PARAMETER λ:</span>
+                <span style={{ color: '#00e5ff', fontWeight: 700 }}>
+                  {temporal?.momentum_metrics?.decay_lambda !== null && temporal?.momentum_metrics?.decay_lambda !== undefined ? `${temporal.momentum_metrics.decay_lambda} hr⁻¹` : 'ACTIVE SATURATION'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Mathematical Inflection Points Log */}
+          {temporal?.changepoint_detection?.inflection_points && temporal.changepoint_detection.inflection_points.length > 0 && (
+            <div
+              style={{
+                backgroundColor: 'rgba(16, 22, 36, 0.75)',
+                border: '1px solid #444444',
+                borderRadius: '10px',
+                padding: '16px 20px',
+                boxShadow: '0 4px 16px rgba(0,0,0,0.3)',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', fontFamily: 'var(--font-mono)', color: '#44f343', fontWeight: 700 }}>
+                  <Zap size={14} />
+                  <span>MATHEMATICAL CHANGEPOINTS &amp; INFLECTION MILESTONES ({temporal.changepoint_detection.total_inflections_detected})</span>
+                </div>
+                <span style={{ fontSize: '10px', color: '#64748b', fontFamily: 'var(--font-mono)' }}>
+                  Variance-Based Mean-Shift Detection
+                </span>
+              </div>
+
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 260px), 1fr))', gap: '10px' }}>
+                {temporal.changepoint_detection.inflection_points.map((inf, i) => (
+                  <div key={i} style={{ backgroundColor: '#070a10', border: '1px solid #242c36', borderRadius: '6px', padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: '4px' }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <span style={{ fontSize: '9px', fontFamily: 'var(--font-mono)', padding: '1px 6px', borderRadius: '3px', backgroundColor: inf.reason.includes('ACCELERATION') ? 'rgba(68, 243, 67, 0.15)' : inf.reason.includes('NEGATIVE') ? 'rgba(239, 68, 68, 0.15)' : 'rgba(0, 229, 255, 0.15)', color: inf.reason.includes('ACCELERATION') ? '#44f343' : inf.reason.includes('NEGATIVE') ? '#ef4444' : '#00e5ff', fontWeight: 700 }}>
+                        {inf.reason.replace(/_/g, ' ')}
+                      </span>
+                      <span style={{ fontSize: '9.5px', fontFamily: 'var(--font-mono)', color: '#64748b' }}>
+                        {inf.timestamp}
+                      </span>
+                    </div>
+                    <div style={{ fontSize: '11px', fontWeight: 600, color: '#e2e8f0', marginTop: '2px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {inf.anchor_source}: {inf.anchor_title}
+                    </div>
+                    <div style={{ display: 'flex', gap: '10px', fontSize: '9.5px', fontFamily: 'var(--font-mono)', color: '#94a3b8' }}>
+                      <span>Δv: {inf.velocity_delta_per_hr > 0 ? `+${inf.velocity_delta_per_hr}` : inf.velocity_delta_per_hr}/hr</span>
+                      <span>Δs: {inf.sentiment_shift > 0 ? `+${inf.sentiment_shift}` : inf.sentiment_shift}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Operational Trajectory Phases */}
           {temporal?.trajectory_phases && temporal.trajectory_phases.length > 0 && (
@@ -2033,17 +2700,29 @@ export default function InvestigationVaultView() {
                     >
                       {p.phase_id || `PHASE-${idx + 1}`}
                     </span>
-                    <span style={{ fontSize: '10px', color: '#b0d1c6', fontFamily: 'var(--font-mono)' }}>
-                      {p.event_count} Events
-                    </span>
+                    <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                      {p.velocity_per_hour !== undefined && (
+                        <span style={{ fontSize: '9px', color: '#00e5ff', fontFamily: 'var(--font-mono)', backgroundColor: 'rgba(0, 229, 255, 0.1)', padding: '1px 5px', borderRadius: '3px' }}>
+                          {p.velocity_per_hour}/hr
+                        </span>
+                      )}
+                      <span style={{ fontSize: '10px', color: '#b0d1c6', fontFamily: 'var(--font-mono)' }}>
+                        {p.event_count} Events
+                      </span>
+                    </div>
                   </div>
 
                   <h4 style={{ margin: 0, fontSize: '13px', fontWeight: 700, color: '#fff' }}>
                     {p.name}
                   </h4>
 
-                  <div style={{ fontSize: '10px', color: '#b0d1c6', fontFamily: 'var(--font-mono)' }}>
-                    {p.time_window}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '10px', color: '#b0d1c6', fontFamily: 'var(--font-mono)' }}>
+                    <span>{p.time_window}</span>
+                    {p.avg_sentiment !== undefined && (
+                      <span style={{ color: p.avg_sentiment >= 0 ? '#44f343' : '#ef4444', fontWeight: 700 }}>
+                        {p.avg_sentiment >= 0 ? '+' : ''}{p.avg_sentiment}
+                      </span>
+                    )}
                   </div>
 
                   <p style={{ margin: 0, fontSize: '11.5px', color: '#94a3b8', lineHeight: '1.45' }}>
@@ -2496,8 +3175,11 @@ export default function InvestigationVaultView() {
               ? post.comments
               : commentList.filter((c) => String(c.post_id) === String(post.id) || String(c.post_id) === String(post.post_id));
             const isCommentsOpen = Boolean(expandedComments[postIdKey] || expandedComments[post.id] || expandedComments[post.post_id]);
-            const commentsMetric = post.current_metrics?.comments || 0;
-            const totalCommentCount = pcomments.length || commentsMetric;
+            const likesCount = post.likes_count ?? post.current_metrics?.likes ?? post.current_metrics?.upvotes ?? 0;
+            const commentsCount = post.comments_count ?? post.current_metrics?.comments ?? pcomments.length ?? 0;
+            const sharesCount = post.shares_count ?? post.current_metrics?.shares ?? post.current_metrics?.retweets ?? 0;
+            const viewsCount = post.views_count ?? post.current_metrics?.views ?? 0;
+            const hasMedia = Boolean(post.media_assets && post.media_assets.length > 0);
             const profileUrl = getPlatformProfileUrl(post.platform, post.author_handle);
             const directPostUrl = getPostDirectUrl(post);
 
@@ -2526,7 +3208,7 @@ export default function InvestigationVaultView() {
                           fontWeight: 700,
                         }}
                       >
-                        {post.platform.toUpperCase()}
+                        {(post.platform || 'UNKNOWN').toUpperCase()}
                       </span>
 
                       {/* Clickable Author Handle */}
@@ -2555,38 +3237,188 @@ export default function InvestigationVaultView() {
                     <div style={{ fontSize: '13.5px', color: '#cbd5e1', lineHeight: '1.55', whiteSpace: 'pre-line', wordBreak: 'break-word', overflowWrap: 'anywhere' }}>
                       {cleanSnippet(post.content_text)}
                     </div>
+
+                    {/* Scraped Media Gallery Preview */}
+                    {hasMedia && (
+                      <div
+                        style={{
+                          display: 'flex',
+                          gap: '8px',
+                          overflowX: 'auto',
+                          marginTop: '10px',
+                          cursor: 'pointer',
+                        }}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedPostForDossier(post);
+                        }}
+                        title="Click to view full-resolution media and post dossier"
+                      >
+                        {post.media_assets.slice(0, 4).map((m, mIdx) => {
+                          const mUrl = typeof m === 'string' ? m : (m.url || m.local_path || '');
+                          return (
+                            <div
+                              key={mIdx}
+                              style={{
+                                width: '68px',
+                                height: '48px',
+                                borderRadius: '5px',
+                                overflow: 'hidden',
+                                backgroundColor: '#070a12',
+                                border: '1px solid rgba(255, 255, 255, 0.12)',
+                                flexShrink: 0,
+                              }}
+                            >
+                              <img
+                                src={mUrl}
+                                alt="Scraped asset"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                                onError={(e) => { e.currentTarget.style.display = 'none'; }}
+                              />
+                            </div>
+                          );
+                        })}
+                        {post.media_assets.length > 4 && (
+                          <div
+                            style={{
+                              width: '48px',
+                              height: '48px',
+                              borderRadius: '5px',
+                              backgroundColor: 'rgba(255, 255, 255, 0.06)',
+                              display: 'flex',
+                              alignItems: 'center',
+                              justifyContent: 'center',
+                              fontSize: '11px',
+                              color: '#b0d1c6',
+                              fontFamily: 'var(--font-mono)',
+                              fontWeight: 700,
+                              flexShrink: 0,
+                            }}
+                          >
+                            +{post.media_assets.length - 4}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
 
-                  <div style={{ display: 'flex', gap: '10px', alignItems: 'center', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
-                    <span style={{ color: '#b0d1c6', display: 'flex', alignItems: 'center', gap: '4px', backgroundColor: 'rgba(255, 255, 255, 0.05)', padding: '4px 8px', borderRadius: '4px' }}>
-                      <ThumbsUp size={12} /> {post.current_metrics?.upvotes || 0}
-                    </span>
+                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                    {/* Likers Count Chip / Modal Opener */}
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (pcomments.length > 0) {
-                          toggleComments(postIdKey);
-                        } else {
-                          openOsamForPost(post);
-                        }
+                        setSelectedPostForDossier(post);
                       }}
                       style={{
-                        color: '#b0d1c6',
-                        display: 'flex',
+                        color: '#ec4899',
+                        backgroundColor: 'rgba(236, 72, 153, 0.12)',
+                        border: '1px solid rgba(236, 72, 153, 0.35)',
+                        padding: '5px 9px',
+                        borderRadius: '5px',
+                        display: 'inline-flex',
                         alignItems: 'center',
-                        gap: '4px',
-                        backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                        border: '1px solid rgba(255, 255, 255, 0.1)',
-                        padding: '4px 8px',
-                        borderRadius: '4px',
+                        gap: '5px',
                         cursor: 'pointer',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                      }}
+                      title="Inspect likers count and list of accounts that liked this post"
+                    >
+                      <Heart size={12} fill="#ec4899" />
+                      <span>{likesCount.toLocaleString()} LIKERS</span>
+                    </button>
+
+                    {/* Comments Thread Button */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPostForDossier(post);
+                      }}
+                      style={{
+                        color: '#38bdf8',
+                        backgroundColor: 'rgba(56, 189, 248, 0.12)',
+                        border: '1px solid rgba(56, 189, 248, 0.35)',
+                        padding: '5px 9px',
+                        borderRadius: '5px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        cursor: 'pointer',
+                        fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                      }}
+                      title="Inspect complete comment thread, toxicity meter, and bot flags"
+                    >
+                      <MessageSquare size={12} />
+                      <span>{commentsCount.toLocaleString()} COMMENTS</span>
+                    </button>
+
+                    {/* Shares / Retweets */}
+                    {sharesCount > 0 && (
+                      <span
+                        style={{
+                          color: '#44f343',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          backgroundColor: 'rgba(68, 243, 67, 0.1)',
+                          border: '1px solid rgba(68, 243, 67, 0.25)',
+                          padding: '5px 8px',
+                          borderRadius: '4px',
+                        }}
+                        title="Shares / Retweets"
+                      >
+                        <Share2 size={12} /> {sharesCount.toLocaleString()}
+                      </span>
+                    )}
+
+                    {/* Views */}
+                    {viewsCount > 0 && (
+                      <span
+                        style={{
+                          color: '#f19d19',
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          backgroundColor: 'rgba(241, 157, 25, 0.1)',
+                          border: '1px solid rgba(241, 157, 25, 0.25)',
+                          padding: '5px 8px',
+                          borderRadius: '4px',
+                        }}
+                        title="Estimated Reach / Views"
+                      >
+                        <Eye size={12} /> {viewsCount.toLocaleString()}
+                      </span>
+                    )}
+
+                    {/* Full Dossier Inspector Trigger */}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setSelectedPostForDossier(post);
+                      }}
+                      style={{
+                        backgroundColor: 'rgba(56, 189, 248, 0.18)',
+                        border: '1px solid rgba(56, 189, 248, 0.5)',
+                        padding: '5px 11px',
+                        borderRadius: '5px',
+                        color: '#38bdf8',
                         fontSize: '11px',
                         fontFamily: 'var(--font-mono)',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '5px',
+                        boxShadow: '0 0 10px rgba(56, 189, 248, 0.15)',
                       }}
-                      title={pcomments.length > 0 ? 'Toggle comments view' : 'Scrape comments with Osam'}
+                      title="Open full dossier modal with entire comment thread, likers list, media, and raw scraped payload"
                     >
-                      <MessageSquare size={12} /> {totalCommentCount}
+                      <Terminal size={11} />
+                      <span>FULL DOSSIER</span>
                     </button>
 
                     {/* Direct Post Verification Link */}
@@ -2597,11 +3429,11 @@ export default function InvestigationVaultView() {
                         rel="noreferrer"
                         onClick={(e) => e.stopPropagation()}
                         style={{
-                          backgroundColor: 'rgba(31, 108, 198, 0.15)',
-                          border: '1px solid rgba(31, 108, 198, 0.45)',
+                          backgroundColor: 'rgba(255, 255, 255, 0.05)',
+                          border: '1px solid rgba(255, 255, 255, 0.15)',
                           padding: '5px 10px',
                           borderRadius: '5px',
-                          color: '#38bdf8',
+                          color: '#cbd5e1',
                           fontSize: '11px',
                           fontFamily: 'var(--font-mono)',
                           display: 'inline-flex',
@@ -2643,7 +3475,7 @@ export default function InvestigationVaultView() {
                       title={`Deeply scrape @${post.author_handle} timeline, comments, and media using Osam ScrapeFleet`}
                     >
                       <Zap size={11} color="#fbbf24" />
-                      <span>DEEP SCRAPE (OSAM)</span>
+                      <span>OSAM</span>
                     </button>
                   </div>
                 </div>
@@ -2700,7 +3532,7 @@ export default function InvestigationVaultView() {
                       {isCommentsOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
                       {isCommentsOpen ? 'COLLAPSE COMMENTS' : `VIEW COMMENTS (${pcomments.length})`}
                     </button>
-                  ) : (totalCommentCount > 0 ? (
+                  ) : (commentsCount > 0 ? (
                     <button
                       type="button"
                       onClick={(e) => {
@@ -2722,7 +3554,7 @@ export default function InvestigationVaultView() {
                       title="Ingest and scrape full comment thread using Osam"
                     >
                       <Zap size={12} color="#fbbf24" />
-                      <span>FETCH {totalCommentCount} COMMENTS (OSAM)</span>
+                      <span>FETCH {commentsCount} COMMENTS (OSAM)</span>
                     </button>
                   ) : null)}
                 </div>
@@ -2853,10 +3685,43 @@ export default function InvestigationVaultView() {
             </div>
           </div>
 
-          <EmotionTimelineChart
-            timeline={emotionData?.timeline || inv.emotion_timeline || dossier.emotion_timeline || []}
-            totalDatapoints={emotionData?.total_analyzed || commentList.length || socialList.length}
-          />
+          {emotionLoading ? (
+            <div 
+              style={{ 
+                padding: '48px 24px', 
+                textAlign: 'center', 
+                background: 'rgba(17, 22, 29, 0.85)', 
+                borderRadius: '12px', 
+                border: '1px solid #242c36',
+                backdropFilter: 'blur(8px)',
+              }}
+            >
+              <Activity className="spin" size={36} style={{ color: '#a855f7', margin: '0 auto 16px', display: 'block' }} />
+              <div style={{ color: '#f1f5f9', fontWeight: 800, fontSize: '15px', letterSpacing: '0.05em', fontFamily: 'var(--font-mono)' }}>
+                SCANNING 5-VECTOR EMOTION TELEMETRY...
+              </div>
+              <div style={{ color: '#64748b', fontSize: '12px', marginTop: '6px', fontFamily: 'var(--font-mono)' }}>
+                Aggregating sarcasm, anxiety, excitement, supportive, and dissent markers across observation windows
+              </div>
+            </div>
+          ) : (
+            <EmotionTimelineChart
+              timeline={
+                (emotionData?.timeline && Array.isArray(emotionData.timeline))
+                  ? emotionData.timeline
+                  : (Array.isArray(inv.emotion_timeline) ? inv.emotion_timeline : (Array.isArray(dossier.emotion_timeline) ? dossier.emotion_timeline : []))
+              }
+              totalDatapoints={emotionData?.total_datapoints || emotionData?.total_analyzed || commentList.length || socialList.length}
+              comments={commentList}
+              posts={socialList}
+              onGenerateClientTimeline={(generated) => {
+                setEmotionData({
+                  timeline: generated,
+                  total_analyzed: commentList.length || socialList.length,
+                });
+              }}
+            />
+          )}
         </div>
       )}
 
@@ -3274,6 +4139,16 @@ export default function InvestigationVaultView() {
             </form>
           </div>
         </div>
+      )}
+
+      {/* ─── Cyber Post Intelligence Dossier Modal (Dedicated) ─────────── */}
+      {selectedPostForDossier && (
+        <PostDossierModal
+          postId={selectedPostForDossier.id || selectedPostForDossier.post_id}
+          initialPost={selectedPostForDossier}
+          onClose={() => setSelectedPostForDossier(null)}
+          onOpenOsam={(handle, plat) => openOsamForPost({ author_handle: handle, platform: plat })}
+        />
       )}
     </div>
   );

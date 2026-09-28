@@ -26,8 +26,51 @@ export default function FleetCookiePool() {
         api.fleetGetCookies(),
         api.fleetGetCookieLeases()
       ]);
-      setCookies(cRes.cookies || []);
-      setLeases(lRes.leases || []);
+
+      // Normalize cookies response: either { cookies: [...] } or { facebook: [...], instagram: [...] }
+      let flattenedCookies = [];
+      if (Array.isArray(cRes?.cookies)) {
+        flattenedCookies = cRes.cookies;
+      } else if (cRes && typeof cRes === 'object') {
+        Object.entries(cRes).forEach(([plat, fileList]) => {
+          if (plat !== 'cookies' && Array.isArray(fileList)) {
+            fileList.forEach(f => {
+              flattenedCookies.push({
+                platform: plat,
+                filename: f.name || f.filename,
+                size_bytes: f.size_bytes,
+                last_modified: f.modified || f.last_modified
+              });
+            });
+          }
+        });
+      }
+      setCookies(flattenedCookies);
+
+      // Normalize leases response: either { leases: [...] } or { facebook: [...], instagram: [...] }
+      let flattenedLeases = [];
+      if (Array.isArray(lRes?.leases)) {
+        flattenedLeases = lRes.leases;
+      } else if (lRes && typeof lRes === 'object') {
+        Object.entries(lRes).forEach(([plat, leaseList]) => {
+          if (plat !== 'leases' && Array.isArray(leaseList)) {
+            leaseList.forEach(l => {
+              flattenedLeases.push({
+                platform: plat,
+                filename: l.path || l.name,
+                name: l.name,
+                status: l.status,
+                cooldown_remaining_sec: l.cooldown_remaining_sec || 0,
+                use_count: l.use_count || 0,
+                is_compromised: Boolean(l.is_compromised),
+                worker_id: l.holder_worker_id || l.holder_pid || null,
+                holder_job_id: l.holder_job_id
+              });
+            });
+          }
+        });
+      }
+      setLeases(flattenedLeases);
     } catch (err) {
       console.error('Failed to load cookie pool:', err);
     } finally {
@@ -185,36 +228,57 @@ export default function FleetCookiePool() {
         padding: 16,
         marginBottom: 20
       }}>
-        <div style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 10 }}>
-          Real-Time Mutex Leases ({leases.length})
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <div style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
+            Real-Time Mutex Leases ({leases.length})
+          </div>
+          <div style={{ display: 'flex', gap: 12, fontSize: 12 }}>
+            <span style={{ color: '#10b981' }}>● Available: {leases.filter(l => l.status === 'available').length}</span>
+            <span style={{ color: '#38bdf8' }}>● In-Use: {leases.filter(l => l.status === 'in_use').length}</span>
+            <span style={{ color: '#f59e0b' }}>● Cooling: {leases.filter(l => l.status === 'cooling_down').length}</span>
+            {leases.some(l => l.is_compromised) && (
+              <span style={{ color: '#ef4444' }}>● Compromised: {leases.filter(l => l.is_compromised).length}</span>
+            )}
+          </div>
         </div>
 
         {leases.length === 0 ? (
           <div style={{ color: '#64748b', fontSize: 13 }}>
-            All session cookies are idle in pool. No active thread leases held.
+            No registered cookies in the mutex lease pool.
           </div>
         ) : (
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            {leases.map((l, idx) => (
-              <div
-                key={idx}
-                style={{
-                  padding: '8px 12px',
-                  borderRadius: 8,
-                  background: 'rgba(56, 189, 248, 0.1)',
-                  border: '1px solid rgba(56, 189, 248, 0.3)',
-                  fontSize: 12,
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8
-                }}
-              >
-                <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#38bdf8' }}></span>
-                <strong style={{ color: '#f8fafc' }}>{l.platform}:</strong>
-                <span style={{ color: '#cbd5e1' }}>{l.filename}</span>
-                <span style={{ color: '#94a3b8', fontSize: 10 }}>held by worker {l.worker_id || '1'}</span>
-              </div>
-            ))}
+            {leases.map((l, idx) => {
+              const isBusy = l.status === 'in_use';
+              const isCooling = l.status === 'cooling_down';
+              const isComp = l.is_compromised;
+              const badgeBg = isBusy ? 'rgba(56, 189, 248, 0.15)' : isCooling ? 'rgba(245, 158, 11, 0.15)' : isComp ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.1)';
+              const badgeBorder = isBusy ? 'rgba(56, 189, 248, 0.4)' : isCooling ? 'rgba(245, 158, 11, 0.4)' : isComp ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.3)';
+              const dotColor = isBusy ? '#38bdf8' : isCooling ? '#f59e0b' : isComp ? '#ef4444' : '#10b981';
+
+              return (
+                <div
+                  key={idx}
+                  style={{
+                    padding: '8px 12px',
+                    borderRadius: 8,
+                    background: badgeBg,
+                    border: `1px solid ${badgeBorder}`,
+                    fontSize: 12,
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8
+                  }}
+                >
+                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor }}></span>
+                  <strong style={{ color: '#f8fafc', textTransform: 'uppercase' }}>{l.platform}:</strong>
+                  <span style={{ color: '#cbd5e1', fontFamily: 'monospace' }}>{l.filename}</span>
+                  <span style={{ color: dotColor, fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
+                    {isBusy ? `HELD (Worker ${l.worker_id || 'active'})` : isCooling ? `COOLING (${l.cooldown_remaining_sec}s)` : isComp ? 'COMPROMISED' : `READY (${l.use_count} runs)`}
+                  </span>
+                </div>
+              );
+            })}
           </div>
         )}
       </div>
@@ -252,50 +316,78 @@ export default function FleetCookiePool() {
               </tr>
             </thead>
             <tbody>
-              {cookies.map((c, i) => (
-                <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                  <td style={{ padding: '12px 12px', fontWeight: 700, textTransform: 'capitalize', color: '#38bdf8' }}>
-                    {c.platform}
-                  </td>
-                  <td style={{ padding: '12px 12px', fontFamily: 'monospace', color: '#e2e8f0' }}>
-                    {c.filename}
-                  </td>
-                  <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
-                    {c.size_bytes ? `${Math.round(c.size_bytes / 1024)} KB` : '—'}
-                  </td>
-                  <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
-                    {c.last_modified || '—'}
-                  </td>
-                  <td style={{ padding: '12px 12px' }}>
-                    <span style={{
-                      padding: '3px 8px',
-                      borderRadius: 10,
-                      fontSize: 10,
-                      fontWeight: 700,
-                      background: 'rgba(16, 185, 129, 0.2)',
-                      color: '#10b981'
-                    }}>
-                      ACTIVE
-                    </span>
-                  </td>
-                  <td style={{ padding: '12px 12px', textAlign: 'right' }}>
-                    <button
-                      onClick={() => handleDelete(c.platform, c.filename)}
-                      style={{
-                        padding: '4px 8px',
-                        borderRadius: 4,
-                        background: 'rgba(239,68,68,0.15)',
-                        color: '#ef4444',
-                        border: 'none',
-                        cursor: 'pointer',
-                        fontSize: 11
-                      }}
-                    >
-                      Delete
-                    </button>
-                  </td>
-                </tr>
-              ))}
+              {cookies.map((c, i) => {
+                const matchingLease = leases.find(
+                  l => l.platform.toLowerCase() === c.platform.toLowerCase() &&
+                  (l.filename === c.filename || l.name === c.filename.replace(/\.txt$/, ''))
+                );
+                const leaseStatus = matchingLease ? matchingLease.status : 'available';
+                const isCompromised = Boolean(matchingLease?.is_compromised);
+                const useCount = matchingLease?.use_count ?? 0;
+
+                return (
+                  <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
+                    <td style={{ padding: '12px 12px', fontWeight: 700, textTransform: 'capitalize', color: '#38bdf8' }}>
+                      {c.platform}
+                    </td>
+                    <td style={{ padding: '12px 12px', fontFamily: 'monospace', color: '#e2e8f0' }}>
+                      {c.filename}
+                    </td>
+                    <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
+                      {c.size_bytes ? `${Math.round(c.size_bytes / 1024)} KB` : '—'}
+                    </td>
+                    <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
+                      {c.last_modified ? new Date(c.last_modified).toLocaleString() : '—'}
+                    </td>
+                    <td style={{ padding: '12px 12px' }}>
+                      <span style={{
+                        padding: '3px 8px',
+                        borderRadius: 10,
+                        fontSize: 10,
+                        fontWeight: 700,
+                        background: isCompromised
+                          ? 'rgba(239, 68, 68, 0.2)'
+                          : leaseStatus === 'in_use'
+                          ? 'rgba(56, 189, 248, 0.2)'
+                          : leaseStatus === 'cooling_down'
+                          ? 'rgba(245, 158, 11, 0.2)'
+                          : 'rgba(16, 185, 129, 0.2)',
+                        color: isCompromised
+                          ? '#ef4444'
+                          : leaseStatus === 'in_use'
+                          ? '#38bdf8'
+                          : leaseStatus === 'cooling_down'
+                          ? '#f59e0b'
+                          : '#10b981'
+                      }}>
+                        {isCompromised
+                          ? 'COMPROMISED'
+                          : leaseStatus === 'in_use'
+                          ? 'LEASED / IN-USE'
+                          : leaseStatus === 'cooling_down'
+                          ? 'COOLING DOWN'
+                          : `READY (${useCount} runs)`}
+                      </span>
+                    </td>
+                    <td style={{ padding: '12px 12px', textAlign: 'right' }}>
+                      <button
+                        onClick={() => handleDelete(c.platform, c.filename)}
+                        style={{
+                          padding: '4px 8px',
+                          borderRadius: 4,
+                          background: 'rgba(239,68,68,0.15)',
+                          color: '#ef4444',
+                          border: 'none',
+                          cursor: 'pointer',
+                          fontSize: 11
+                        }}
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         )}

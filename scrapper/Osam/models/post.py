@@ -124,6 +124,8 @@ class Post(BaseModel):
     post_id: str = Field(..., alias="post_id")
     post_url: str
     post_type: str  # photo / video / text / quote / reply / carousel / poll / document
+    author_username: Optional[str] = None
+    author_name: Optional[str] = None
     caption: Optional[str] = None  # full_text
     lang: Optional[str] = None
     source: Optional[str] = None
