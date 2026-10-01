@@ -127,7 +127,13 @@ export default function EmotionTimelineChart({
   // Defensive timeline normalization
   const normalizedTimeline = useMemo(() => {
     let list = [];
-    if (Array.isArray(timeline)) {
+    if (typeof timeline === 'string') {
+      try {
+        const parsed = JSON.parse(timeline);
+        if (Array.isArray(parsed)) list = parsed;
+        else if (parsed && Array.isArray(parsed.timeline)) list = parsed.timeline;
+      } catch (_) {}
+    } else if (Array.isArray(timeline)) {
       list = timeline;
     } else if (timeline && Array.isArray(timeline.timeline)) {
       list = timeline.timeline;
@@ -216,12 +222,14 @@ export default function EmotionTimelineChart({
   }, {});
 
   const peakAnxietyRaw = Math.max(...normalizedTimeline.map((pt) => Number(pt.anxiety) || 0));
-  const peakAnxiety = Math.isFinite(peakAnxietyRaw) ? peakAnxietyRaw : 0;
+  const peakAnxiety = Number.isFinite(peakAnxietyRaw) ? peakAnxietyRaw : 0;
 
   const dominantEmotion = EMOTION_KEYS.reduce(
     (max, k) => (parseFloat(emotionAverages[k]) > parseFloat(emotionAverages[max]) ? k : max),
     'supportive'
   );
+
+  const dominantConfig = EMOTION_CONFIG[dominantEmotion] || EMOTION_CONFIG.supportive;
 
   // SVG Chart Dimensions
   const width = 800;
@@ -378,11 +386,11 @@ export default function EmotionTimelineChart({
             Dominant Sentiment
           </span>
           <div style={{ display: 'flex', alignItems: 'baseline', gap: '6px', marginTop: '4px' }}>
-            <span style={{ fontSize: '16px', fontWeight: 800, color: EMOTION_CONFIG[dominantEmotion].color, fontFamily: 'var(--font-mono)' }}>
-              {EMOTION_CONFIG[dominantEmotion].label.split(' / ')[0]}
+            <span style={{ fontSize: '16px', fontWeight: 800, color: dominantConfig.color, fontFamily: 'var(--font-mono)' }}>
+              {dominantConfig.label.split(' / ')[0]}
             </span>
             <span style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
-              ({(parseFloat(emotionAverages[dominantEmotion]) * 100).toFixed(0)}%)
+              ({(parseFloat(emotionAverages[dominantEmotion] || 0) * 100).toFixed(0)}%)
             </span>
           </div>
         </div>

@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models_vault import Investigation
 from app.services.cache_manager import cache_manager, normalize_query
-from sqlalchemy import select
+from sqlalchemy import select, or_
 
 logger = logging.getLogger("trinetra.investigate")
 
@@ -333,10 +333,27 @@ async def run_investigation_pipeline(
             )
 
             # Direct Person Account Posts bypass disambiguation & analysis, directly preserved in DB
-            seen_post_ids = {p.get("post_id") for p in verified_posts}
+            seen_post_ids = {re.sub(r'_(?:prof)_', '_', str(p.get("post_id") or "")) for p in verified_posts}
+            seen_post_urls = {p.get("post_url") for p in verified_posts if p.get("post_url") and p.get("post_url") != "#" and "news.google.com" not in p.get("post_url")}
+            seen_snippets = {re.sub(r'\s+', ' ', (p.get("content_text") or "")[:100].lower().strip()) for p in verified_posts if p.get("content_text")}
+
             for dp in direct_person_posts:
-                if dp.get("post_id") not in seen_post_ids:
-                    seen_post_ids.add(dp.get("post_id"))
+                dp_pid = re.sub(r'_(?:prof)_', '_', str(dp.get("post_id") or ""))
+                dp_url = dp.get("post_url") if (dp.get("post_url") and dp.get("post_url") != "#" and "news.google.com" not in dp.get("post_url")) else None
+                dp_snip = re.sub(r'\s+', ' ', (dp.get("content_text") or "")[:100].lower().strip())
+
+                is_dup = (
+                    (dp_pid and dp_pid in seen_post_ids) or
+                    (dp_url and dp_url in seen_post_urls) or
+                    (dp_snip and len(dp_snip) > 25 and dp_snip in seen_snippets)
+                )
+                if not is_dup:
+                    if dp_pid:
+                        seen_post_ids.add(dp_pid)
+                    if dp_url:
+                        seen_post_urls.add(dp_url)
+                    if dp_snip:
+                        seen_snippets.add(dp_snip)
                     dp["disambiguation_status"] = "OFFICIAL_TARGET_POST"
                     dp["relevance_confidence"] = 1.0
                     verified_posts.append(dp)
@@ -428,10 +445,14 @@ async def run_investigation_pipeline(
                 plat = p.get("platform", "social")
                 pid = str(p.get("post_id"))
 
+                canon_pid = re.sub(r'_(?:prof)_', '_', pid)
                 stmt_post = select(SocialPost).where(
                     SocialPost.investigation_id == inv.id,
                     SocialPost.platform == plat,
-                    SocialPost.post_id == pid,
+                    or_(
+                        SocialPost.post_id == pid,
+                        SocialPost.post_id == canon_pid,
+                    )
                 )
                 existing_post = (await session.execute(stmt_post)).scalar_one_or_none()
 
@@ -572,6 +593,12 @@ async def run_investigation_pipeline(
             }
             inv.dissemination_timeline = timeline_meta
             inv.knowledge_graph_data = graph_data
+
+            try:
+                from app.services.analysis.network_topology import network_topology_engine
+                inv.network_topology = network_topology_engine.compute_full_topology()
+            except Exception as topo_err:
+                logger.debug(f"Could not compute full network topology: {topo_err}")
 
             await session.commit()
             logger.info(f"Investigation '{inv.raw_query}' successfully completed and vaulted via {engine.upper()} engine!")

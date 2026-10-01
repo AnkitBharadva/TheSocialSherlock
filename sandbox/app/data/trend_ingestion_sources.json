@@ -207,15 +207,6 @@
     "enabled": true
   },
   {
-    "id": "yt_search_india",
-    "platform": "youtube",
-    "name": "India Breaking News",
-    "target": "india breaking news today",
-    "target_type": "search_query",
-    "category": "Live India",
-    "enabled": true
-  },
-  {
     "id": "yt_search_tech",
     "platform": "youtube",
     "name": "Tech News Today",

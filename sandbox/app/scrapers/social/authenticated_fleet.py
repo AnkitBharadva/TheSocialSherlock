@@ -339,7 +339,7 @@ class InstagramAuthenticatedScraper:
                     for item in dork_items:
                         title = item["title"]
                         clean_title = re.sub(r'\s*-\s*instagram\.com$', '', title, flags=re.IGNORECASE).strip()
-                        pid = f"ig_prof_{hashlib.md5(title.encode()).hexdigest()[:8]}"
+                        pid = f"ig_{hashlib.md5(title.encode()).hexdigest()[:8]}"
                         if pid in seen_ids:
                             continue
                         seen_ids.add(pid)
@@ -532,7 +532,7 @@ class XAuthenticatedScraper:
                 for item in dork_items:
                     title = item["title"]
                     clean_title = re.sub(r'\s*-\s*(?:x\.com|twitter\.com)$', '', title, flags=re.IGNORECASE).strip()
-                    pid = f"x_prof_{hashlib.md5(title.encode()).hexdigest()[:8]}"
+                    pid = f"x_{hashlib.md5(title.encode()).hexdigest()[:8]}"
                     if pid in seen_ids:
                         continue
                     seen_ids.add(pid)

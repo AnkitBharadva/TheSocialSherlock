@@ -309,26 +309,15 @@ class InvestigationCacheManager:
             except Exception as se:
                 logger.warning("Self-healing synthesis failed for %s: %s", inv_id, se)
 
-        return {
-            "investigation": {
-                "id": str(investigation.id),
-                "raw_query": investigation.raw_query,
-                "normalized_query": investigation.normalized_query,
-                "status": investigation.status,
-                "created_at": _dt(investigation.created_at),
-                "last_scraped_at": _dt(investigation.last_scraped_at),
-                "cache_hit": True,
-            },
-            "executive_brief": investigation.executive_brief,
-            "sentiment_overview": investigation.sentiment_overview,
-            "temporal_dynamics": investigation.temporal_dynamics,
-            "emotion_timeline": investigation.emotion_timeline or [],
-            "demographic_summary": investigation.demographic_summary or {},
-            "network_topology": investigation.network_topology or {},
-            "dissemination_timeline": timeline,
-            "dork_artifacts": dork_artifacts,
-            "thematic_clusters": thematic_clusters,
-            "knowledge_graph": investigation.knowledge_graph_data or {
+        # Safely deserialize knowledge_graph and network_topology if stored as raw JSON strings
+        kg_data = investigation.knowledge_graph_data
+        if isinstance(kg_data, str):
+            try:
+                kg_data = json.loads(kg_data)
+            except Exception:
+                pass
+        if not kg_data or not isinstance(kg_data, dict):
+            kg_data = {
                 "nodes": [
                     {
                         "id": n.node_id, "label": n.label,
@@ -344,7 +333,41 @@ class InvestigationCacheManager:
                     }
                     for e in edges
                 ],
+            }
+
+        nt_data = investigation.network_topology
+        if isinstance(nt_data, str):
+            try:
+                nt_data = json.loads(nt_data)
+            except Exception:
+                pass
+        if not nt_data or not isinstance(nt_data, dict):
+            try:
+                from app.services.analysis.network_topology import network_topology_engine
+                nt_data = network_topology_engine.compute_full_topology()
+            except Exception:
+                nt_data = {}
+
+        return {
+            "investigation": {
+                "id": str(investigation.id),
+                "raw_query": investigation.raw_query,
+                "normalized_query": investigation.normalized_query,
+                "status": investigation.status,
+                "created_at": _dt(investigation.created_at),
+                "last_scraped_at": _dt(investigation.last_scraped_at),
+                "cache_hit": True,
             },
+            "executive_brief": investigation.executive_brief,
+            "sentiment_overview": investigation.sentiment_overview,
+            "temporal_dynamics": investigation.temporal_dynamics,
+            "emotion_timeline": investigation.emotion_timeline or [],
+            "demographic_summary": investigation.demographic_summary or {},
+            "network_topology": nt_data,
+            "dissemination_timeline": timeline,
+            "dork_artifacts": dork_artifacts,
+            "thematic_clusters": thematic_clusters,
+            "knowledge_graph": kg_data,
             "news_articles": [
                 {
                     "id": str(a.id),

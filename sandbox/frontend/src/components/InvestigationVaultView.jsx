@@ -440,11 +440,17 @@ export default function InvestigationVaultView() {
     if (!invId) return;
 
     if (activeTab === 'emotions') {
-      const existingTimeline = (Array.isArray(missionData?.emotion_timeline) && missionData.emotion_timeline.length > 0)
-        ? missionData.emotion_timeline
-        : (Array.isArray(inv?.emotion_timeline) && inv.emotion_timeline.length > 0)
-        ? inv.emotion_timeline
-        : null;
+      const rawEt = missionData?.emotion_timeline || inv?.emotion_timeline;
+      let existingTimeline = null;
+      if (Array.isArray(rawEt) && rawEt.length > 0) {
+        existingTimeline = rawEt;
+      } else if (typeof rawEt === 'string' && rawEt.trim()) {
+        try {
+          const parsed = JSON.parse(rawEt);
+          if (Array.isArray(parsed) && parsed.length > 0) existingTimeline = parsed;
+          else if (parsed?.timeline && Array.isArray(parsed.timeline) && parsed.timeline.length > 0) existingTimeline = parsed.timeline;
+        } catch (_) {}
+      }
 
       if (existingTimeline && !emotionData) {
         setEmotionData({
@@ -495,9 +501,48 @@ export default function InvestigationVaultView() {
   const inv = dossier.investigation || {};
   const brief = dossier.executive_brief || {};
   const temporal = dossier.temporal_dynamics || {};
-  const graph = dossier.knowledge_graph || { nodes: [], edges: [] };
   const newsList = dossier.news_articles || [];
-  const socialList = dossier.social_posts || [];
+  const rawGraph = dossier.knowledge_graph;
+  const graph = React.useMemo(() => {
+    if (!rawGraph) return { nodes: [], edges: [] };
+    if (typeof rawGraph === 'string') {
+      try {
+        const parsed = JSON.parse(rawGraph);
+        return (parsed && parsed.nodes) ? parsed : { nodes: [], edges: [] };
+      } catch {
+        return { nodes: [], edges: [] };
+      }
+    }
+    return (rawGraph && rawGraph.nodes) ? rawGraph : { nodes: [], edges: [] };
+  }, [rawGraph]);
+  const rawSocialList = dossier.social_posts || [];
+
+  // Defensive cross-platform social post deduplication
+  const socialList = React.useMemo(() => {
+    const seen = new Set();
+    const unique = [];
+    for (const post of rawSocialList) {
+      if (!post) continue;
+      const rawPid = String(post.post_id || post.id || '');
+      const canonPid = rawPid.replace(/_(?:prof)_/g, '_');
+      const url = (post.post_url && post.post_url !== '#' && !post.post_url.includes('news.google.com')) ? post.post_url : null;
+      const snippet = (post.content_text || '').replace(/\s+/g, ' ').trim().toLowerCase().slice(0, 100);
+      
+      const keyId = canonPid ? `${post.platform}:${canonPid}` : null;
+      const keyUrl = url ? `${post.platform}:${url}` : null;
+      const keyText = snippet.length > 25 ? `${post.platform}:${snippet}` : null;
+      
+      if ((keyId && seen.has(keyId)) || (keyUrl && seen.has(keyUrl)) || (keyText && seen.has(keyText))) {
+        continue;
+      }
+      if (keyId) seen.add(keyId);
+      if (keyUrl) seen.add(keyUrl);
+      if (keyText) seen.add(keyText);
+      unique.push(post);
+    }
+    return unique;
+  }, [rawSocialList]);
+
   const commentList = dossier.comments || [];
   const sentiment = dossier.sentiment_overview || {};
   const timelineMeta = dossier.dissemination_timeline || {};
@@ -3709,7 +3754,9 @@ export default function InvestigationVaultView() {
               timeline={
                 (emotionData?.timeline && Array.isArray(emotionData.timeline))
                   ? emotionData.timeline
-                  : (Array.isArray(inv.emotion_timeline) ? inv.emotion_timeline : (Array.isArray(dossier.emotion_timeline) ? dossier.emotion_timeline : []))
+                  : (emotionData && Array.isArray(emotionData))
+                  ? emotionData
+                  : inv?.emotion_timeline || dossier?.emotion_timeline || []
               }
               totalDatapoints={emotionData?.total_datapoints || emotionData?.total_analyzed || commentList.length || socialList.length}
               comments={commentList}

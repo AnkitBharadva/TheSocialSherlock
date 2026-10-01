@@ -203,12 +203,18 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
     // Convert edges to cytoscape format
     const cyEdges = (graphData.edges || []).map((e) => ({
       data: {
-        id: e.id || `${e.source}_${e.target}_${e.relation}`,
-        source: e.source,
-        target: e.target,
+        id: e.id || `${e.source}_${e.target}_${e.relation || ''}`,
+        source: String(e.source),
+        target: String(e.target),
         label: e.relation || '',
       },
     }));
+
+    // Defensively filter edges to ensure both endpoints exist in node set
+    const nodeIds = new Set(cyNodes.map((n) => n.data.id));
+    const validEdges = cyEdges.filter(
+      (e) => nodeIds.has(e.data.source) && nodeIds.has(e.data.target)
+    );
 
     // Cleanup previous Cytoscape instance
     if (cyRef.current) {
@@ -219,7 +225,7 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
     try {
       const cy = cytoscape({
         container: containerRef.current,
-        elements: [...cyNodes, ...cyEdges],
+        elements: [...cyNodes, ...validEdges],
         style: [
           {
             selector: 'node',
@@ -324,46 +330,13 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
             },
           },
         ],
-        layout: {
-          name: 'cose',
-          animate: false,
-          padding: 40,
-          nodeRepulsion: () => 7000,
-          idealEdgeLength: () => 85,
-        },
+        layout: { name: 'preset' },
       });
 
       cyRef.current = cy;
 
-      // Initialize Simulation State Map
-      const simNodes = new Map();
-      cy.nodes().forEach((node, idx) => {
-        const pos = node.position();
-        const size = node.data('size') || 24;
-        simNodes.set(node.id(), {
-          id: node.id(),
-          cyNode: node,
-          x: pos.x,
-          y: pos.y,
-          vx: 0,
-          vy: 0,
-          anchorX: pos.x,
-          anchorY: pos.y,
-          isDragging: false,
-          history: [],
-          mass: size / 16,
-          phaseX: idx * 1.618,
-          phaseY: idx * 2.3 + 1.2,
-          freqX: 0.0009 + (idx % 5) * 0.0002,
-          freqY: 0.0007 + (idx % 4) * 0.00025,
-          ampX: 5 + (idx % 3) * 2.5,
-          ampY: 5 + (idx % 4) * 2.2,
-        });
-      });
-      simNodesRef.current = simNodes;
-
       // Edge link references for spring physics
-      const simEdges = cyEdges.map((e) => ({
+      const simEdges = validEdges.map((e) => ({
         source: e.data.source,
         target: e.data.target,
         length: 85,
@@ -525,8 +498,49 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
         animFrameRef.current = requestAnimationFrame(physicsTick);
       };
 
-      // Start the physics loop
-      animFrameRef.current = requestAnimationFrame(physicsTick);
+      // Run COSE layout, fit viewport, and only start physics loop after layout settles
+      const coseLayout = cy.layout({
+        name: 'cose',
+        animate: false,
+        padding: 50,
+        nodeRepulsion: () => 8000,
+        idealEdgeLength: () => 90,
+        stop: () => {
+          if (!cyRef.current) return;
+          cy.fit(undefined, 50);
+
+          // Initialize Simulation State Map from true layout positions
+          const simNodes = new Map();
+          cy.nodes().forEach((node, idx) => {
+            const pos = node.position();
+            const size = node.data('size') || 24;
+            simNodes.set(node.id(), {
+              id: node.id(),
+              cyNode: node,
+              x: pos.x,
+              y: pos.y,
+              vx: 0,
+              vy: 0,
+              anchorX: pos.x,
+              anchorY: pos.y,
+              isDragging: false,
+              history: [],
+              mass: size / 16,
+              phaseX: idx * 1.618,
+              phaseY: idx * 2.3 + 1.2,
+              freqX: 0.0009 + (idx % 5) * 0.0002,
+              freqY: 0.0007 + (idx % 4) * 0.00025,
+              ampX: 5 + (idx % 3) * 2.5,
+              ampY: 5 + (idx % 4) * 2.2,
+            });
+          });
+          simNodesRef.current = simNodes;
+
+          // Start the continuous physics & floating engine loop
+          animFrameRef.current = requestAnimationFrame(physicsTick);
+        },
+      });
+      coseLayout.run();
 
       // ResizeObserver for dynamic container adjustments
       const ro = new ResizeObserver(() => {
@@ -554,6 +568,8 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
     }
   }, [graphData, onNodeClick]);
 
+  const isEmpty = !graphData || !graphData.nodes || graphData.nodes.length === 0;
+
   return (
     <div style={{ position: 'relative', width: '100%', height: '560px' }}>
       {/* Cytoscape Canvas Container with High-Tech Subtle Cosmos Grid */}
@@ -574,6 +590,32 @@ export default function CytoscapeGraph({ graphData, onNodeClick }) {
           overflow: 'hidden',
         }}
       />
+
+      {/* Empty State Overlay */}
+      {isEmpty && (
+        <div style={{
+          position: 'absolute',
+          inset: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          justifyContent: 'center',
+          color: '#94a3b8',
+          gap: 12,
+          padding: 24,
+          textAlign: 'center',
+          pointerEvents: 'none',
+          zIndex: 5
+        }}>
+          <Sparkles size={32} color="#38bdf8" style={{ opacity: 0.6 }} />
+          <div style={{ fontSize: 15, fontWeight: 700, color: '#f8fafc' }}>
+            No Graph Topology Data Available
+          </div>
+          <div style={{ fontSize: 12, maxWidth: 420, color: '#64748b', lineHeight: 1.5 }}>
+            No interactive entities or relationship vectors were discovered for the active target or platform filter. Select "All Platforms" or ingest additional targets via ScrapeFleet.
+          </div>
+        </div>
+      )}
 
       {/* Floating HUD Controls Overlay */}
       <div
