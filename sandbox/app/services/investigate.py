@@ -7,6 +7,7 @@ Handles the core intelligence query lifecycle:
 """
 import asyncio
 import logging
+import re
 import uuid
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
@@ -18,7 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.db.database import get_db
 from app.db.models_vault import Investigation
 from app.services.cache_manager import cache_manager, normalize_query
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, update
 
 logger = logging.getLogger("trinetra.investigate")
 
@@ -368,9 +369,184 @@ async def run_investigation_pipeline(
                 verified_articles=verified_news,
             )
 
-            # State: ANALYZING
+            # -------------------------------------------------------------
+            # STAGE 1: IMMEDIATE DATABASE PERSISTENCE
+            # Persist raw scraped posts, news, and media paths into DB immediately
+            # so data is viewable and safe right away!
+            # -------------------------------------------------------------
+            for art in verified_news:
+                a_url = art.get("url", "")
+                stmt_art = select(NewsArticle).where(
+                    NewsArticle.investigation_id == inv.id,
+                    NewsArticle.url == a_url,
+                )
+                existing_art = (await session.execute(stmt_art)).scalar_one_or_none()
+                if not existing_art:
+                    article_row = NewsArticle(
+                        investigation_id=inv.id,
+                        title=art.get("title", ""),
+                        url=a_url,
+                        publisher_domain=art.get("publisher_domain"),
+                        published_at=art.get("published_at"),
+                        scraped_at=art.get("scraped_at", datetime.now(timezone.utc)),
+                        full_text=art.get("full_text"),
+                        summary=art.get("summary"),
+                        cluster_id=art.get("cluster_id"),
+                        threat_score=art.get("threat_score", 0.0),
+                    )
+                    session.add(article_row)
+
+            for p in verified_posts:
+                metrics = dict(p.get("current_metrics") or {})
+                if p.get("is_target_profile_post"):
+                    metrics["post_type"] = "target_account"
+                    metrics["is_target_profile_post"] = True
+
+                plat = p.get("platform", "social")
+                pid = str(p.get("post_id"))
+
+                canon_pid = re.sub(r'_(?:prof)_', '_', pid)
+                stmt_post = select(SocialPost).where(
+                    SocialPost.investigation_id == inv.id,
+                    SocialPost.platform == plat,
+                    or_(
+                        SocialPost.post_id == pid,
+                        SocialPost.post_id == canon_pid,
+                    )
+                )
+                existing_post = (await session.execute(stmt_post)).scalar_one_or_none()
+
+                from app.services.analysis.emotion_engine import emotion_engine
+                text_to_score = p.get("content_text") or ""
+                scored = emotion_engine.analyze_text(text_to_score)
+                p_emo_scores = scored.get("emotion_scores", {})
+                p_primary_emo = scored.get("primary_emotion", "neutral")
+                if p.get("sentiment_score") is None or p.get("sentiment_score") == 0.0:
+                    pos = p_emo_scores.get("supportive", 0.0) + p_emo_scores.get("excitement", 0.0)
+                    neg = p_emo_scores.get("against", 0.0) + p_emo_scores.get("anxiety", 0.0) + p_emo_scores.get("sarcasm", 0.0) * 0.5
+                    p_sent = round(pos - neg, 3)
+                else:
+                    p_sent = p.get("sentiment_score")
+
+                p["sentiment_score"] = p_sent
+                p["emotion_scores"] = p_emo_scores
+                p["primary_emotion"] = p_primary_emo
+
+                if existing_post:
+                    post_row = existing_post
+                    post_row.current_metrics = metrics
+                    post_row.sentiment_score = p_sent
+                    post_row.emotion_scores = p_emo_scores
+                    post_row.primary_emotion = p_primary_emo
+                    if p.get("media_assets"):
+                        post_row.media_assets = p.get("media_assets")
+                    if p.get("content_text") and not post_row.content_text:
+                        post_row.content_text = p.get("content_text")
+                else:
+                    post_row = SocialPost(
+                        investigation_id=inv.id,
+                        platform=plat,
+                        post_id=pid,
+                        author_handle=p.get("author_handle"),
+                        author_name=p.get("author_name"),
+                        author_avatar_url=p.get("author_avatar_url"),
+                        post_url=p.get("post_url"),
+                        posted_at=p.get("posted_at"),
+                        scraped_at=p.get("scraped_at", datetime.now(timezone.utc)),
+                        content_text=p.get("content_text"),
+                        media_assets=p.get("media_assets"),
+                        current_metrics=metrics,
+                        sentiment_score=p_sent,
+                        emotion_scores=p_emo_scores,
+                        primary_emotion=p_primary_emo,
+                    )
+                    session.add(post_row)
+                    await session.flush()  # Obtain post_row.id for comments foreign key
+
+                p["_db_id"] = post_row.id
+
+                for c in p.get("comments", []):
+                    c_author = c.get("author_handle") or "anonymous"
+                    c_text = c.get("comment_text", "")
+                    stmt_comm = select(PostComment).where(
+                        PostComment.post_id == post_row.id,
+                        PostComment.author_handle == c_author,
+                        PostComment.comment_text == c_text,
+                    )
+                    existing_comm = (await session.execute(stmt_comm)).scalar_one_or_none()
+                    if not existing_comm:
+                        c_scored = emotion_engine.analyze_text(c_text)
+                        c_emo_scores = c_scored.get("emotion_scores", {})
+                        c_primary_emo = c_scored.get("primary_emotion", "neutral")
+                        c_pos = c_emo_scores.get("supportive", 0.0) + c_emo_scores.get("excitement", 0.0)
+                        c_neg = c_emo_scores.get("against", 0.0) + c_emo_scores.get("anxiety", 0.0) + c_emo_scores.get("sarcasm", 0.0) * 0.5
+                        c_sent = c.get("sentiment_score") or round(c_pos - c_neg, 3)
+
+                        comment_row = PostComment(
+                            investigation_id=inv.id,
+                            post_id=post_row.id,
+                            author_handle=c_author,
+                            commented_at=c.get("commented_at"),
+                            scraped_at=c.get("scraped_at", datetime.now(timezone.utc)),
+                            comment_text=c_text,
+                            sentiment_score=c_sent,
+                            toxicity_score=c.get("toxicity_score", 0.0),
+                            is_bot_suspected=c.get("is_bot_suspected", False),
+                            language=c.get("language", "en"),
+                            emotion_scores=c_emo_scores,
+                            primary_emotion=c_primary_emo,
+                        )
+                        session.add(comment_row)
+
+            # Immediate Commit: Data is securely persisted into the vault before heavy analysis
+            await session.commit()
+            logger.info(
+                f"Immediate vault persistence complete: {len(verified_news)} articles, "
+                f"{len(verified_posts)} posts stored in database."
+            )
+
+            # -------------------------------------------------------------
+            # STAGE 2: PARALLEL ANALYSIS & MULTIMODAL PERCEPTION
+            # -------------------------------------------------------------
             inv.status = "ANALYZING"
             await session.commit()
+
+            # Multimodal Perception Task: Runs Qwen3-VL 4-bit and Nemotron ASR concurrently
+            async def _run_multimodal_perception():
+                try:
+                    from app.services.analysis.multimodal_engine import multimodal_engine
+
+                    async def _enrich_post_worker(post_item):
+                        try:
+                            enrichment = await multimodal_engine.enrich_post_record(post_item)
+                            post_item["multimodal_context"] = enrichment.get("multimodal_context")
+                            post_item["visual_analysis"] = enrichment.get("visual_analysis")
+                            post_item["ocr_text"] = enrichment.get("ocr_text")
+                            post_item["audio_transcript"] = enrichment.get("audio_transcript")
+
+                            p_db_id = post_item.get("_db_id")
+                            if p_db_id:
+                                async with AsyncSessionLocal() as upd_session:
+                                    await upd_session.execute(
+                                        update(SocialPost)
+                                        .where(SocialPost.id == p_db_id)
+                                        .values(
+                                            multimodal_context=enrichment.get("multimodal_context"),
+                                            visual_analysis=enrichment.get("visual_analysis"),
+                                            ocr_text=enrichment.get("ocr_text"),
+                                            audio_transcript=enrichment.get("audio_transcript"),
+                                        )
+                                    )
+                                    await upd_session.commit()
+                        except Exception as p_err:
+                            logger.warning(f"Error enriching individual post: {p_err}")
+
+                    # Dispatches all post tasks concurrently, bounded internally by multimodal_engine semaphore
+                    await asyncio.gather(*[_enrich_post_worker(p) for p in verified_posts], return_exceptions=True)
+                except Exception as mm_err:
+                    logger.warning(f"Multimodal perception enrichment error: {mm_err}", exc_info=True)
+
+            multimodal_task = asyncio.create_task(_run_multimodal_perception())
 
             # Flatten all comments for analysis
             all_raw_comments = []
@@ -400,6 +576,9 @@ async def run_investigation_pipeline(
                 dork_artifacts,
             )
 
+            # Await multimodal perception completion so executive brief can synthesize visual intelligence
+            await multimodal_task
+
             # 5. SENTINEL Executive Brief (RAG)
             exec_brief = await rag_engine.generate_brief(
                 inv.raw_query,
@@ -411,102 +590,6 @@ async def run_investigation_pipeline(
                 disambiguation_telemetry=disambiguation_telemetry,
                 dork_artifacts=dork_artifacts,
             )
-
-            # 5. Persist Articles into Database
-            for art in verified_news:
-                a_url = art.get("url", "")
-                stmt_art = select(NewsArticle).where(
-                    NewsArticle.investigation_id == inv.id,
-                    NewsArticle.url == a_url,
-                )
-                existing_art = (await session.execute(stmt_art)).scalar_one_or_none()
-                if not existing_art:
-                    article_row = NewsArticle(
-                        investigation_id=inv.id,
-                        title=art.get("title", ""),
-                        url=a_url,
-                        publisher_domain=art.get("publisher_domain"),
-                        published_at=art.get("published_at"),
-                        scraped_at=art.get("scraped_at", datetime.now(timezone.utc)),
-                        full_text=art.get("full_text"),
-                        summary=art.get("summary"),
-                        cluster_id=art.get("cluster_id"),
-                        threat_score=art.get("threat_score", 0.0),
-                    )
-                    session.add(article_row)
-
-            # 6. Persist Social Posts & Comments
-            for p in verified_posts:
-                metrics = dict(p.get("current_metrics") or {})
-                if p.get("is_target_profile_post"):
-                    metrics["post_type"] = "target_account"
-                    metrics["is_target_profile_post"] = True
-
-                plat = p.get("platform", "social")
-                pid = str(p.get("post_id"))
-
-                canon_pid = re.sub(r'_(?:prof)_', '_', pid)
-                stmt_post = select(SocialPost).where(
-                    SocialPost.investigation_id == inv.id,
-                    SocialPost.platform == plat,
-                    or_(
-                        SocialPost.post_id == pid,
-                        SocialPost.post_id == canon_pid,
-                    )
-                )
-                existing_post = (await session.execute(stmt_post)).scalar_one_or_none()
-
-                if existing_post:
-                    post_row = existing_post
-                    post_row.current_metrics = metrics
-                    if p.get("media_assets"):
-                        post_row.media_assets = p.get("media_assets")
-                    if p.get("sentiment_score") is not None:
-                        post_row.sentiment_score = p.get("sentiment_score")
-                    if p.get("content_text") and not post_row.content_text:
-                        post_row.content_text = p.get("content_text")
-                else:
-                    post_row = SocialPost(
-                        investigation_id=inv.id,
-                        platform=plat,
-                        post_id=pid,
-                        author_handle=p.get("author_handle"),
-                        author_name=p.get("author_name"),
-                        author_avatar_url=p.get("author_avatar_url"),
-                        post_url=p.get("post_url"),
-                        posted_at=p.get("posted_at"),
-                        scraped_at=p.get("scraped_at", datetime.now(timezone.utc)),
-                        content_text=p.get("content_text"),
-                        media_assets=p.get("media_assets"),
-                        current_metrics=metrics,
-                        sentiment_score=p.get("sentiment_score", 0.0),
-                    )
-                    session.add(post_row)
-                    await session.flush()  # Obtain post_row.id for comments foreign key
-
-                for c in p.get("comments", []):
-                    c_author = c.get("author_handle") or "anonymous"
-                    c_text = c.get("comment_text", "")
-                    stmt_comm = select(PostComment).where(
-                        PostComment.post_id == post_row.id,
-                        PostComment.author_handle == c_author,
-                        PostComment.comment_text == c_text,
-                    )
-                    existing_comm = (await session.execute(stmt_comm)).scalar_one_or_none()
-                    if not existing_comm:
-                        comment_row = PostComment(
-                            investigation_id=inv.id,
-                            post_id=post_row.id,
-                            author_handle=c_author,
-                            commented_at=c.get("commented_at"),
-                            scraped_at=c.get("scraped_at", datetime.now(timezone.utc)),
-                            comment_text=c_text,
-                            sentiment_score=c.get("sentiment_score", 0.0),
-                            toxicity_score=c.get("toxicity_score", 0.0),
-                            is_bot_suspected=c.get("is_bot_suspected", False),
-                            language=c.get("language", "en"),
-                        )
-                        session.add(comment_row)
 
             # 7. Persist Knowledge Graph Nodes & Edges
             for node in graph_data.get("nodes", []):
@@ -815,8 +898,12 @@ async def get_post_details(
             "current_metrics": metrics,
             "sentiment_score": post.sentiment_score,
             "emotion_scores": post.emotion_scores or {},
-            "primary_emotion": post.primary_emotion,
+            "primary_emotion": post.primary_emotion or "neutral",
             "author_demographics": post.author_demographics or {},
+            "multimodal_context": post.multimodal_context,
+            "visual_analysis": post.visual_analysis,
+            "ocr_text": post.ocr_text,
+            "audio_transcript": post.audio_transcript,
             "likes_count": likes_count,
             "shares_count": shares_count,
             "views_count": views_count,

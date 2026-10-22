@@ -109,6 +109,10 @@ class SocialPost(Base):
     emotion_scores = Column(JSON, nullable=True, comment="{'sarcasm': 0.82, 'anxiety': 0.10, 'excitement': 0.05, 'supportive': 0.03, 'against': 0.91}")
     primary_emotion = Column(String(32), nullable=True, comment="Dominant emotion: sarcasm|anxiety|excitement|supportive|against")
     author_demographics = Column(JSON, nullable=True, comment="{'age_bracket': '25-34', 'country': 'India', 'language': 'en', 'interest': 'Tech'}")
+    multimodal_context = Column(Text, nullable=True, comment="Synthesized text combining caption, visual scene observations, and audio transcripts")
+    visual_analysis = Column(JSON, nullable=True, comment="Full structured Qwen3-VL forensic perception payload")
+    ocr_text = Column(Text, nullable=True, comment="Verbatim OCR text extracted from images/keyframes")
+    audio_transcript = Column(Text, nullable=True, comment="Verbatim audio speech-to-text transcript")
 
     # Relationships
     investigation = relationship("Investigation", back_populates="social_posts")

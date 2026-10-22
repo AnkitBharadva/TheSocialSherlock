@@ -114,9 +114,23 @@ async def extract_audio(video_path: str, output_dir: str) -> Optional[str]:
 
 def transcribe_audio(audio_path: str) -> dict:
     """
-    Transcribe audio using Whisper.
+    Transcribe audio using nvidia/nemotron-3.5-asr-streaming-0.6b via MultimodalEngine,
+    falling back to Whisper.
     Returns dict with text, segments, and language.
     """
+    try:
+        from app.services.analysis.multimodal_engine import multimodal_engine
+        asr_res = multimodal_engine.transcribe_audio(audio_path)
+        if asr_res and asr_res.get("text"):
+            return {
+                "text": asr_res["text"].strip(),
+                "language": asr_res.get("language", "auto"),
+                "engine": asr_res.get("engine", "nemotron"),
+                "segments": [],
+            }
+    except Exception as e:
+        print(f"[Video] Multimodal engine ASR error: {e}")
+
     model = _load_whisper()
     if model is None or model is False:
         return {"text": "", "error": "Whisper model not available"}

@@ -33,8 +33,11 @@ PYTHON_EXE = sys.executable
 
 # Prefer Conda 'tri' environment if available
 CONDA_TRI_PYTHON = Path(r"D:\anaconda3\envs\tri\python.exe")
+CONDA_TRI_PYTHON_LINUX = Path("/home/vapt-lab/anaconda3/envs/tri/bin/python")
 if CONDA_TRI_PYTHON.exists():
     PYTHON_EXE = str(CONDA_TRI_PYTHON)
+elif CONDA_TRI_PYTHON_LINUX.exists():
+    PYTHON_EXE = str(CONDA_TRI_PYTHON_LINUX)
 
 SERVICES = [
     {
@@ -113,6 +116,10 @@ def check_and_start_docker():
 def kill_existing_port(port: int):
     """Clean up any zombie process occupying our required port."""
     if sys.platform != "win32":
+        try:
+            subprocess.run(f"fuser -k {port}/tcp", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
         return
     try:
         cmd = f'netstat -ano | findstr ":{port} "'

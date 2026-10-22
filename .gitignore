@@ -1,15 +1,12 @@
 # ===================================
-# CRITICAL: Sensitive Authentication Data
+# Sensitive Authentication Data & Secrets
 # ===================================
-# Cookie files containing authentication tokens
 Cookies/
 cookies/
 */cookies/
 **/cookies/
 *.cookie
 *.cookies
-
-# Session data with active user sessions
 sessions/
 session/
 */sessions/
@@ -17,9 +14,7 @@ session/
 auth_tokens/
 tokens/
 
-# ===================================
-# Environment Variables & Secrets
-# ===================================
+# Environment Variables & Local Secrets
 .env
 .env.*
 *.env
@@ -38,9 +33,10 @@ config.ini
 config.local.*
 *-secret.*
 .docker-config/
+runtime_config.json
 
 # ===================================
-# Python
+# Python & Virtual Environments
 # ===================================
 __pycache__/
 */__pycache__/
@@ -83,11 +79,7 @@ virtualenv/
 .virtualenv/
 poetry.lock
 
-# PyInstaller
-*.manifest
-*.spec
-
-# Unit test / coverage reports
+# Test & Coverage Reports
 htmlcov/
 .tox/
 .nox/
@@ -105,43 +97,16 @@ pytestdebug.log
 test_output/
 test_results/
 
-# Jupyter Notebook
+# Jupyter / Typing / Linters
 .ipynb_checkpoints
-*.ipynb
-
-# IPython
-profile_default/
-ipython_config.py
-
-# pyenv
-.python-version
-
-# pipenv
-Pipfile.lock
-
-# PEP 582
-__pypackages__/
-
-# Celery
-celerybeat-schedule
-celerybeat.pid
-
-# mypy
 .mypy_cache/
+.ruff_cache/
 .dmypy.json
 dmypy.json
-
-# Pyre
-.pyre/
-
-# pytype
-.pytype/
-
-# Cython debug symbols
 cython_debug/
 
 # ===================================
-# Node.js / JavaScript
+# Node.js & Frontend Builds
 # ===================================
 node_modules/
 */node_modules/
@@ -150,24 +115,18 @@ node_modules/
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-package-lock.json
 .turbo/
-
-# Frontend builds
 */frontend/dist/
 dist/
-build/
 .next/
 out/
 
 # ===================================
-# Scraped Data & Output
+# Scraped Output, Caches, & Temp Storage
 # ===================================
 output/
 */output/
 **/output/
-data/
-*/data/
 downloads/
 scraped/
 results/
@@ -176,19 +135,23 @@ backup/
 temp/
 tmp/
 cache/
+hf_cache/
+**/hf_cache/
 scratch/
 */scratch/
+**/scratch/
 
-# Keep specific output files if needed
+# Preserve application seed data
 !sandbox/app/data/
 !**/app/data/
 
 # ===================================
-# Logs & Debug Files
+# Logs & Debugging
 # ===================================
 *.log
 logs/
 log/
+**/logs/
 *.log.*
 debug_page.html
 raw.json
@@ -202,160 +165,20 @@ rpt.txt
 scan_report.txt
 
 # ===================================
-# Screenshots & Media Files
+# Heavy ML Model Weights & Checkpoints
 # ===================================
-Screenshots/
-screenshots/
-*.jpg
-*.jpeg
-*.png
-*.gif
-*.bmp
-*.ico
-*.svg
-*.webp
-*.mp4
-*.avi
-*.mov
-*.wmv
-*.flv
-*.mp3
-*.wav
-*.ogg
-*.aac
-
-# Document files (often test/temporary)
-*.docx
-*.doc
-*.pdf
-*.pptx
-*.ppt
-*.xls
-*.xlsx
+*.bin
+*.pt
+*.safetensors
+*.onnx
+*.h5
+*.pkl
+*.pickle
+*.model
+ollama_models/
 
 # ===================================
-# HTML, JSON & XML (scraped content)
-# ===================================
-*.html
-!gui/static/**/*.html
-!**/frontend/index.html
-!**/frontend/src/**/*.html
-*.htm
-
-# JSON files (mostly scraped/generated)
-*.json
-!requirements.json
-!package.json
-!tsconfig.json
-!.eslintrc.json
-!.prettierrc.json
-!manifest.json
-!**/app/data/*.json
-!config.json
-
-*.xml
-!pom.xml
-
-# ===================================
-# IDEs & Editors
-# ===================================
-# VSCode
-.vscode/
-!.vscode/settings.json
-!.vscode/tasks.json
-!.vscode/launch.json
-!.vscode/extensions.json
-*.code-workspace
-
-# Kiro
-.kiro/
-*/.kiro/
-!.kiro/specs/
-
-# JetBrains (PyCharm, IntelliJ, etc.)
-.idea/
-*.iml
-*.ipr
-*.iws
-out/
-
-# Sublime Text
-*.sublime-project
-*.sublime-workspace
-*.tmlanguage.cache
-*.tmPreferences.cache
-*.stTheme.cache
-
-# Vim
-[._]*.s[a-v][a-z]
-[._]*.sw[a-p]
-[._]s[a-rt-v][a-z]
-[._]ss[a-gi-z]
-[._]sw[a-p]
-*.swp
-*.swo
-*.swn
-*~
-Session.vim
-.netrwhist
-tags
-
-# Emacs
-\#*\#
-.\#*
-*.elc
-auto-save-list
-tramp
-.~lock.*
-
-# Aider AI
-.aider*
-
-# ===================================
-# Operating System
-# ===================================
-# macOS
-.DS_Store
-.AppleDouble
-.LSOverride
-._*
-.DocumentRevisions-V100
-.fseventsd
-.Spotlight-V100
-.TemporaryItems
-.Trashes
-.VolumeIcon.icns
-.com.apple.timemachine.donotpresent
-.AppleDB
-.AppleDesktop
-Network Trash Folder
-Temporary Items
-.apdisk
-
-# Windows
-Thumbs.db
-Thumbs.db:encryptable
-ehthumbs.db
-ehthumbs_vista.db
-*.stackdump
-[Dd]esktop.ini
-$RECYCLE.BIN/
-*.cab
-*.msi
-*.msix
-*.msm
-*.msp
-*.lnk
-desktop.ini
-
-# Linux
-.fuse_hidden*
-.directory
-.Trash-*
-.nfs*
-
-# ===================================
-# Database
+# Databases & Local Storage
 # ===================================
 *.db
 *.sqlite
@@ -367,65 +190,29 @@ desktop.ini
 pgdata/
 redisdata/
 miniodata/
+qdrant_storage/
 
 # ===================================
-# Docker
+# OS & IDEs
 # ===================================
-.dockerignore
-
-# ===================================
-# Archives & Compressed Files
-# ===================================
-*.zip
-*.tar.gz
-*.tgz
-*.rar
-*.7z
-*.bz2
-*.xz
-*.tar
-
-# ===================================
-# ML Models & Large Files
-# ===================================
-*.bin
-*.pt
-*.onnx
-*.h5
-*.pkl
-*.pickle
-*.model
-ollama_models/
-
-# ===================================
-# Backup & Temporary Files
-# ===================================
-*.bak
-*.backup
-*.old
-*.orig
-*.save
-*.tmp
-.*.tmp
-
-# ===================================
-# Agent Skills & Customizations
-# ===================================
-.agent/
-.agents/
-.agent/skills/ui-ux-pro-max/
-design_system*.md
-gui/design_system*.md
-
-# ===================================
-# Social Media Platform Folders
-# ===================================
-# Platform-specific session directories
-SocialSherlock/
-scrapper/
-
-# ===================================
-# Translations
-# ===================================
-*.mo
-*.pot
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+ehthumbs.db
+desktop.ini
+[Dd]esktop.ini
+$RECYCLE.BIN/
+*.swp
+*.swo
+*~
+Session.vim
+.idea/
+.vscode/
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+*.code-workspace
+.aider*

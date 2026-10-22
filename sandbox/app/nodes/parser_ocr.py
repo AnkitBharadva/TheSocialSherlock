@@ -116,8 +116,22 @@ def ocr_with_tesseract(image_path: str) -> str:
 
 def ocr_image(image_path: str) -> str:
     """
-    Run OCR on an image file. Tries GOT-OCR2_0 first, falls back to Tesseract.
+    Run OCR on an image file. Tries Multimodal Engine (Qwen3-VL 4-bit) first,
+    then GOT-OCR2_0, then Tesseract.
     """
+    # Try Multimodal Engine (Qwen3-VL 4-bit)
+    try:
+        from app.services.analysis.multimodal_engine import multimodal_engine
+        result = multimodal_engine.analyze_image(image_path)
+        if result and isinstance(result, dict):
+            ocr_payload = result.get("ocr", {})
+            if isinstance(ocr_payload, dict) and ocr_payload.get("full_text"):
+                return ocr_payload["full_text"].strip()
+            if result.get("scene_description"):
+                return result["scene_description"].strip()
+    except Exception as e:
+        print(f"[OCR] Multimodal engine perception fallback: {e}")
+
     # Try GOT-OCR2_0
     text = ocr_with_got(image_path)
     if text:

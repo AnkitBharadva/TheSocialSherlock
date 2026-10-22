@@ -547,6 +547,41 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
 
           <button
             type="button"
+            onClick={() => setActiveTab('multimodal')}
+            style={{
+              padding: '12px 16px',
+              backgroundColor: 'transparent',
+              border: 'none',
+              borderBottom: activeTab === 'multimodal' ? '2.5px solid #c084fc' : '2.5px solid transparent',
+              color: activeTab === 'multimodal' ? '#c084fc' : '#94a3b8',
+              fontWeight: 700,
+              fontSize: '12px',
+              fontFamily: 'var(--font-mono)',
+              cursor: 'pointer',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '6px',
+            }}
+          >
+            <FiZap size={13} color={activeTab === 'multimodal' ? '#c084fc' : '#94a3b8'} />
+            <span>MULTIMODAL INTELLIGENCE</span>
+            {(post.visual_analysis || post.ocr_text || post.audio_transcript) && (
+              <span
+                style={{
+                  backgroundColor: 'rgba(192, 132, 252, 0.2)',
+                  color: '#c084fc',
+                  padding: '1px 6px',
+                  borderRadius: '10px',
+                  fontSize: '10px',
+                }}
+              >
+                QWEN3-VL
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
             onClick={() => setActiveTab('raw')}
             style={{
               padding: '12px 16px',
@@ -1449,6 +1484,213 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
               )}
             </div>
           )}
+
+          {/* TAB: MULTIMODAL INTELLIGENCE (QWEN3-VL & NEMOTRON) */}
+          {activeTab === 'multimodal' && (() => {
+            const va = typeof post.visual_analysis === 'string'
+              ? (() => { try { return JSON.parse(post.visual_analysis); } catch { return {}; } })()
+              : (post.visual_analysis || {});
+            const ocr = va.ocr || {};
+            const ocrBlocks = ocr.text_blocks || [];
+            const entities = va.visual_entities || [];
+            const people = va.people || [];
+            const visualMsg = va.visual_message || {};
+            const meme = va.meme_and_satire || {};
+            const quality = va.image_quality || {};
+            const contentType = va.content_type || {};
+            const claims = va.claims_and_evidence || [];
+            const uncertainties = va.uncertainties || [];
+            const narrative = va.post_context_narrative || post.multimodal_context || '';
+            const transcript = post.audio_transcript || '';
+
+            return (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
+                {/* Engine Banner */}
+                <div
+                  style={{
+                    backgroundColor: 'rgba(192, 132, 252, 0.08)',
+                    border: '1px solid rgba(192, 132, 252, 0.35)',
+                    borderRadius: '10px',
+                    padding: '16px 20px',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                    gap: '12px',
+                  }}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <div style={{ backgroundColor: 'rgba(192, 132, 252, 0.2)', padding: '8px', borderRadius: '8px', color: '#c084fc' }}>
+                      <FiZap size={18} />
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '13px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
+                        TRINETRA-SENTINEL MULTIMODAL PERCEPTION
+                      </div>
+                      <div style={{ fontSize: '11px', color: '#cbd5e1' }}>
+                        Qwen/Qwen3-VL-4B-Instruct (4-Bit NF4) &amp; nvidia/nemotron-3.5-asr-streaming-0.6b
+                      </div>
+                    </div>
+                  </div>
+
+                  <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    {contentType.primary && (
+                      <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', padding: '3px 8px', borderRadius: '4px', backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8', border: '1px solid rgba(56, 189, 248, 0.3)' }}>
+                        TYPE: {contentType.primary} {contentType.confidence ? `(${Math.round(contentType.confidence * 100)}%)` : ''}
+                      </span>
+                    )}
+                    {visualMsg.stance && (
+                      <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', padding: '3px 8px', borderRadius: '4px', backgroundColor: visualMsg.stance === 'SUPPORTIVE' ? 'rgba(68, 243, 67, 0.15)' : visualMsg.stance === 'AGAINST' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(245, 158, 11, 0.15)', color: visualMsg.stance === 'SUPPORTIVE' ? '#44f343' : visualMsg.stance === 'AGAINST' ? '#ef4444' : '#fbbf24', border: '1px solid rgba(255, 255, 255, 0.1)' }}>
+                        STANCE: {visualMsg.stance}
+                      </span>
+                    )}
+                    {quality.overall && (
+                      <span style={{ fontSize: '11px', fontFamily: 'var(--font-mono)', padding: '3px 8px', borderRadius: '4px', backgroundColor: 'rgba(255, 255, 255, 0.08)', color: '#94a3b8' }}>
+                        QUALITY: {quality.overall}
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {/* Visual Context Narrative */}
+                {narrative && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: '10px',
+                      padding: '18px 22px',
+                    }}
+                  >
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#c084fc', fontFamily: 'var(--font-mono)', marginBottom: '8px', textTransform: 'uppercase' }}>
+                      Multimodal Context Narrative
+                    </div>
+                    <div style={{ fontSize: '14px', color: '#f8fafc', lineHeight: '1.6', whiteSpace: 'pre-line' }}>
+                      {narrative}
+                    </div>
+                  </div>
+                )}
+
+                {/* OCR & Transcription 2-Col Split */}
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '14px' }}>
+                  {/* OCR Extraction */}
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: '10px',
+                      padding: '16px 20px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#38bdf8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
+                        Extracted Visible OCR Text
+                      </span>
+                      {ocr.detected && (
+                        <span style={{ fontSize: '10px', color: '#44f343', fontFamily: 'var(--font-mono)' }}>● TEXT DETECTED</span>
+                      )}
+                    </div>
+
+                    <div style={{ backgroundColor: '#070a13', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '6px', padding: '12px', fontSize: '13px', color: '#cbd5e1', lineHeight: '1.5', minHeight: '60px', maxHeight: '160px', overflowY: 'auto', whiteSpace: 'pre-line' }}>
+                      {post.ocr_text || ocr.full_text || 'No text detected inside visible media.'}
+                    </div>
+
+                    {/* Text Blocks with Translations if available */}
+                    {ocrBlocks.length > 0 && (
+                      <div style={{ marginTop: '12px', display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        <div style={{ fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
+                          Detected Blocks ({ocrBlocks.length})
+                        </div>
+                        {ocrBlocks.slice(0, 5).map((tb, idx) => (
+                          <div key={idx} style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', borderRadius: '4px', padding: '6px 8px', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#38bdf8' }}>
+                              <span>[{tb.script || 'LATIN'}] {tb.language || 'en'}</span>
+                              {tb.confidence ? <span>{Math.round(tb.confidence * 100)}%</span> : null}
+                            </div>
+                            <div style={{ color: '#e2e8f0', marginTop: '2px' }}>{tb.text}</div>
+                            {tb.translation_en && (
+                              <div style={{ color: '#a7f3d0', fontSize: '10.5px', marginTop: '2px', fontStyle: 'italic' }}>
+                                Translation: {tb.translation_en}
+                              </div>
+                            )}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Audio Transcription */}
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: '10px',
+                      padding: '16px 20px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                      <span style={{ fontSize: '11px', fontWeight: 700, color: '#f19d19', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>
+                        Nemotron ASR Audio Transcript
+                      </span>
+                      {transcript ? (
+                        <span style={{ fontSize: '10px', color: '#44f343', fontFamily: 'var(--font-mono)' }}>● AUDIO TRANSCRIBED</span>
+                      ) : (
+                        <span style={{ fontSize: '10px', color: '#64748b', fontFamily: 'var(--font-mono)' }}>NO AUDIO TRACK</span>
+                      )}
+                    </div>
+
+                    <div style={{ backgroundColor: '#070a13', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '6px', padding: '12px', fontSize: '13px', color: '#cbd5e1', lineHeight: '1.5', minHeight: '60px', maxHeight: '160px', overflowY: 'auto', whiteSpace: 'pre-line' }}>
+                      {transcript || 'No spoken audio track detected in attached post media.'}
+                    </div>
+
+                    {meme.is_meme_or_satire && (
+                      <div style={{ marginTop: '12px', backgroundColor: 'rgba(245, 158, 11, 0.08)', border: '1px solid rgba(245, 158, 11, 0.25)', borderRadius: '6px', padding: '8px 10px' }}>
+                        <div style={{ fontSize: '10px', fontWeight: 700, color: '#fbbf24', fontFamily: 'var(--font-mono)' }}>
+                          🎭 MEME / SATIRE DETECTED: {meme.format || 'MEME'}
+                        </div>
+                        {meme.template && <div style={{ fontSize: '11px', color: '#cbd5e1', marginTop: '2px' }}>Template: {meme.template}</div>}
+                        {meme.explanation && <div style={{ fontSize: '11px', color: '#94a3b8', marginTop: '2px' }}>{meme.explanation}</div>}
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Visual Entities & People */}
+                {entities.length > 0 && (
+                  <div
+                    style={{
+                      backgroundColor: 'rgba(15, 23, 42, 0.75)',
+                      border: '1px solid rgba(255, 255, 255, 0.08)',
+                      borderRadius: '10px',
+                      padding: '16px 20px',
+                    }}
+                  >
+                    <div style={{ fontSize: '11px', fontWeight: 700, color: '#44f343', fontFamily: 'var(--font-mono)', marginBottom: '10px', textTransform: 'uppercase' }}>
+                      Observable Visual Entities &amp; Badges ({entities.length})
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: '8px' }}>
+                      {entities.map((ent, idx) => (
+                        <div key={idx} style={{ backgroundColor: 'rgba(255, 255, 255, 0.03)', border: '1px solid rgba(255, 255, 255, 0.06)', borderRadius: '6px', padding: '8px 10px' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
+                            <span>{ent.category}</span>
+                            <span style={{ color: ent.visibility === 'CLEAR' ? '#44f343' : '#fbbf24' }}>{ent.visibility}</span>
+                          </div>
+                          <div style={{ fontSize: '13px', fontWeight: 700, color: '#f8fafc', marginTop: '3px' }}>
+                            {ent.name}
+                          </div>
+                          {ent.evidence && (
+                            <div style={{ fontSize: '10.5px', color: '#cbd5e1', marginTop: '3px' }}>
+                              {ent.evidence}
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* TAB 4: RAW SCRAIPED PAYLOAD */}
           {activeTab === 'raw' && (

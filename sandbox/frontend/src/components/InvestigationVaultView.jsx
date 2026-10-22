@@ -3345,6 +3345,67 @@ export default function InvestigationVaultView() {
                         )}
                       </div>
                     )}
+
+                    {/* Multimodal Forensics Perception Badges & Quick Snippet */}
+                    {(post.visual_analysis || post.ocr_text || post.audio_transcript || post.multimodal_context) && (() => {
+                      const va = typeof post.visual_analysis === 'string'
+                        ? (() => { try { return JSON.parse(post.visual_analysis); } catch { return {}; } })()
+                        : (post.visual_analysis || {});
+                      const stance = va.visual_message?.stance;
+                      const cType = va.content_type?.primary;
+                      const hasOcr = Boolean(post.ocr_text || va.ocr?.full_text);
+                      const hasAudio = Boolean(post.audio_transcript);
+
+                      return (
+                        <div
+                          style={{
+                            marginTop: '10px',
+                            padding: '8px 12px',
+                            backgroundColor: 'rgba(192, 132, 252, 0.08)',
+                            border: '1px solid rgba(192, 132, 252, 0.25)',
+                            borderRadius: '6px',
+                            cursor: 'pointer',
+                          }}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedPostForDossier(post);
+                          }}
+                          title="Click to view full multimodal visual intelligence & OCR in dossier"
+                        >
+                          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                            <span style={{ color: '#c084fc', fontSize: '10px', fontWeight: 800, fontFamily: 'var(--font-mono)', display: 'inline-flex', alignItems: 'center', gap: '4px' }}>
+                              <Zap size={11} color="#c084fc" />
+                              QWEN3-VL / NEMOTRON
+                            </span>
+                            {cType && (
+                              <span style={{ fontSize: '9.5px', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: '3px', backgroundColor: 'rgba(56, 189, 248, 0.15)', color: '#38bdf8' }}>
+                                {cType}
+                              </span>
+                            )}
+                            {stance && (
+                              <span style={{ fontSize: '9.5px', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: '3px', backgroundColor: stance === 'SUPPORTIVE' ? 'rgba(68, 243, 67, 0.15)' : stance === 'AGAINST' ? 'rgba(239, 68, 68, 0.15)' : 'rgba(245, 158, 11, 0.15)', color: stance === 'SUPPORTIVE' ? '#44f343' : stance === 'AGAINST' ? '#ef4444' : '#fbbf24' }}>
+                                STANCE: {stance}
+                              </span>
+                            )}
+                            {hasOcr && (
+                              <span style={{ fontSize: '9.5px', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: '3px', backgroundColor: 'rgba(255, 255, 255, 0.08)', color: '#a7f3d0' }}>
+                                OCR EXTRACTED
+                              </span>
+                            )}
+                            {hasAudio && (
+                              <span style={{ fontSize: '9.5px', fontFamily: 'var(--font-mono)', padding: '1px 5px', borderRadius: '3px', backgroundColor: 'rgba(241, 157, 25, 0.15)', color: '#fbbf24' }}>
+                                AUDIO TRANSCRIBED
+                              </span>
+                            )}
+                          </div>
+                          {(va.post_context_narrative || post.ocr_text || post.audio_transcript) && (
+                            <div style={{ fontSize: '11.5px', color: '#cbd5e1', marginTop: '5px', lineHeight: '1.4', fontStyle: 'italic', display: '-webkit-box', WebkitLineClamp: 2, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}>
+                              "{va.post_context_narrative || post.ocr_text || post.audio_transcript}"
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </div>
 
                   <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', fontSize: '11px', fontFamily: 'var(--font-mono)' }}>

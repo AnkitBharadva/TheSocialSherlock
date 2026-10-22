@@ -395,9 +395,16 @@ class InvestigationCacheManager:
                     "posted_at": _dt(p.posted_at),
                     "scraped_at": _dt(p.scraped_at),
                     "content_text": p.content_text,
-                    "media_assets": p.media_assets,
-                    "current_metrics": p.current_metrics,
+                    "media_assets": p.media_assets or [],
+                    "current_metrics": p.current_metrics or {},
                     "sentiment_score": p.sentiment_score,
+                    "emotion_scores": p.emotion_scores or {},
+                    "primary_emotion": p.primary_emotion or "neutral",
+                    "author_demographics": p.author_demographics or {},
+                    "multimodal_context": p.multimodal_context,
+                    "visual_analysis": p.visual_analysis,
+                    "ocr_text": p.ocr_text,
+                    "audio_transcript": p.audio_transcript,
                 }
                 for p in posts
             ],

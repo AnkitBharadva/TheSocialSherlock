@@ -581,6 +581,12 @@ async def start_scrape(req: ScrapeRequest):
     }
 
 
+@app.get("/api/health")
+def get_health():
+    """Health check endpoint for fleet proxy and monitoring."""
+    return {"status": "ok", "service": "osam_fleet", "version": "2.0"}
+
+
 @app.get("/api/jobs")
 async def list_jobs():
     """List all active running scraping missions and recent history."""
