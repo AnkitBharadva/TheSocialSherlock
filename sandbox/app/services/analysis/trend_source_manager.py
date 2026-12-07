@@ -90,6 +90,25 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
         "enabled": True
     },
 
+    {
+        "id": "reddit_india_new",
+        "platform": "reddit",
+        "name": "India Breaking Real-Time Discussions",
+        "target": "india+indiasocial+IndianDefense+indianews+CricketShitpost/new",
+        "target_type": "subreddits",
+        "category": "India Breaking",
+        "enabled": True
+    },
+    {
+        "id": "reddit_world_new",
+        "platform": "reddit",
+        "name": "Global Breaking Real-Time Discussions",
+        "target": "worldnews+news+technology+artificial+geopolitics/new",
+        "target_type": "subreddits",
+        "category": "Global Breaking",
+        "enabled": True
+    },
+
     # ─── Twitter / X Regional Trackers ───────────────────────────────────────
     {"id": "x_india", "platform": "x", "name": "India National", "target": "https://trends24.in/india/", "target_type": "tracker_url", "category": "India National", "enabled": True},
     {"id": "x_delhi", "platform": "x", "name": "Delhi Metro", "target": "https://trends24.in/india/delhi/", "target_type": "tracker_url", "category": "India Metro", "enabled": True},
@@ -101,12 +120,21 @@ DEFAULT_SOURCES: List[Dict[str, Any]] = [
     # ─── Google Trends Geos ──────────────────────────────────────────────────
     {"id": "gt_in", "platform": "google_trends", "name": "Google Trends India", "target": "IN", "target_type": "geo_code", "category": "India Trends", "enabled": True},
     {"id": "gt_us", "platform": "google_trends", "name": "Google Trends US", "target": "US", "target_type": "geo_code", "category": "US Trends", "enabled": True},
+    {"id": "gt_uk", "platform": "google_trends", "name": "Google Trends UK", "target": "GB", "target_type": "geo_code", "category": "UK Trends", "enabled": True},
 
-    # ─── Global & Indian News Wires (Google News RSS) ────────────────────────
+    # ─── Global & Indian News Wires (Google News RSS & Wire Feeds) ───────────
     {"id": "nw_in_top", "platform": "press", "name": "India Top Stories", "target": "https://news.google.com/rss?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "India Top", "enabled": True},
     {"id": "nw_in_nation", "platform": "press", "name": "India National News", "target": "https://news.google.com/rss/headlines/section/topic/NATION?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "India National", "enabled": True},
+    {"id": "nw_in_sports", "platform": "press", "name": "India Sports & Cricket", "target": "https://news.google.com/rss/headlines/section/topic/SPORTS?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "Sports", "enabled": True},
+    {"id": "nw_in_business", "platform": "press", "name": "India Business & Markets", "target": "https://news.google.com/rss/headlines/section/topic/BUSINESS?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "Markets & Finance", "enabled": True},
+    {"id": "nw_in_tech", "platform": "press", "name": "India Tech & AI", "target": "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "Tech & AI", "enabled": True},
+    {"id": "nw_in_entertainment", "platform": "press", "name": "Entertainment & Culture", "target": "https://news.google.com/rss/headlines/section/topic/ENTERTAINMENT?hl=en-IN&gl=IN&ceid=IN:en", "target_type": "rss_url", "category": "Entertainment & Culture", "enabled": True},
+    {"id": "nw_ndtv_top", "platform": "press", "name": "NDTV National Top Stories", "target": "https://feeds.feedburner.com/ndtvnews-top-stories", "target_type": "rss_url", "category": "India National", "enabled": True},
+    {"id": "nw_toi_top", "platform": "press", "name": "Times of India Breaking", "target": "https://timesofindia.indiatimes.com/rssfeedstopstories.cms", "target_type": "rss_url", "category": "India Breaking", "enabled": True},
+    {"id": "nw_the_hindu", "platform": "press", "name": "The Hindu National", "target": "https://www.thehindu.com/news/national/feeder/default.rss", "target_type": "rss_url", "category": "India Governance", "enabled": True},
     {"id": "nw_global_break", "platform": "press", "name": "Breaking Global Wire", "target": "https://news.google.com/rss?hl=en-US&gl=US&ceid=US:en", "target_type": "rss_url", "category": "Global Wire", "enabled": True},
-    {"id": "nw_tech_radar", "platform": "press", "name": "Tech Radar Wire", "target": "https://news.google.com/rss/headlines/section/topic/TECHNOLOGY?hl=en-US&gl=US&ceid=US:en", "target_type": "rss_url", "category": "Technology", "enabled": True},
+    {"id": "nw_global_world", "platform": "press", "name": "World Geopolitics & Defense", "target": "https://news.google.com/rss/headlines/section/topic/WORLD?hl=en-US&gl=US&ceid=US:en", "target_type": "rss_url", "category": "Geopolitics & Defense", "enabled": True},
+    {"id": "nw_bbc_world", "platform": "press", "name": "BBC World News Wire", "target": "https://feeds.bbci.co.uk/news/world/rss.xml", "target_type": "rss_url", "category": "Global News", "enabled": True},
 ]
 
 

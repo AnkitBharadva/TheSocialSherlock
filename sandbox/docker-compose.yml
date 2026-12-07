@@ -1,6 +1,6 @@
 # ═══════════════════════════════════════════════════════════════════════════════
 # Trinetra // Unified OSINT Intelligence Platform — Docker Compose
-# Services: PostgreSQL 16 (Central Vault), Qdrant (Vector Store)
+# Services: PostgreSQL 16 (Central Vault), Qdrant (Vector Store), FalkorDB (Graph Store)
 # Note: Application runs natively on host via venv (not containerized)
 # Note: Tor proxy decommissioned — using Cloudflare WARP on host OS
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -36,8 +36,25 @@ services:
     volumes:
       - qdrant_data:/qdrant/storage
 
+  # ─── FalkorDB Graph Store (Topology & Social Intelligence) ───────────────
+  falkordb:
+    image: falkordb/falkordb:latest
+    container_name: trinetra-falkordb
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - falkordb_data:/var/lib/falkordb/data
+    healthcheck:
+      test: [ "CMD-SHELL", "redis-cli -p 6379 ping | grep PONG || exit 1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
 volumes:
   postgres_data:
     driver: local
   qdrant_data:
+    driver: local
+  falkordb_data:
     driver: local

@@ -144,6 +144,8 @@ async def update_user_role(
         user.role = UserRole(role)
     except ValueError:
         raise HTTPException(status_code=400, detail=f"Invalid role: {role}")
+    await db.commit()
+    await db.refresh(user)
     return {"status": "updated", "user_id": user_id, "new_role": role}
 
 
@@ -158,6 +160,8 @@ async def toggle_user(
     if not user:
         raise HTTPException(status_code=404, detail="User not found")
     user.is_active = not user.is_active
+    await db.commit()
+    await db.refresh(user)
     return {"status": "toggled", "is_active": user.is_active}
 
 
@@ -227,6 +231,7 @@ async def delete_target(
     if not target:
         raise HTTPException(status_code=404, detail="Target not found")
     target.is_active = False  # Soft delete
+    await db.commit()
     return {"status": "deleted", "target_id": target_id}
 
 
@@ -242,23 +247,35 @@ async def trigger_scan(
     from app.graph.workflow import run_pipeline
     import asyncio
 
+    target_uuid = None
+    if data.target_id:
+        try:
+            target_uuid = uuid.UUID(str(data.target_id).strip())
+        except (ValueError, TypeError):
+            raise HTTPException(status_code=400, detail="Invalid target ID format")
+
     url = data.url
-    if data.target_id and not url:
-        result = await db.execute(select(Target).where(Target.id == uuid.UUID(data.target_id)))
+    if target_uuid and not url:
+        result = await db.execute(select(Target).where(Target.id == target_uuid))
         target = result.scalar_one_or_none()
         if not target:
             raise HTTPException(status_code=404, detail="Target not found")
         url = target.url
 
-    if not url:
+    if not url or not url.strip():
         raise HTTPException(status_code=400, detail="No URL provided")
+
+    from app.services.config_routes import is_safe_connection_target
+    safe, reason = is_safe_connection_target(url)
+    if not safe:
+        raise HTTPException(status_code=400, detail=f"Target URL rejected by security policy: {reason}")
 
     scan_id = str(uuid.uuid4())
 
     # Create pending scan record
     scan = ScanResult(
         id=uuid.UUID(scan_id),
-        target_id=uuid.UUID(data.target_id) if data.target_id else None,
+        target_id=target_uuid,
         triggered_by=current_user.id,
         status=ScanStatus.PENDING,
         source_url=url,

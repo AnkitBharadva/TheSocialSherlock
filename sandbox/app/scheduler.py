@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy import select
+import config
 
 logger = logging.getLogger("scheduler")
 logger.setLevel(logging.INFO)
@@ -94,22 +95,23 @@ def start_scheduler(interval_minutes: int = 60, run_immediately: bool = True):
         max_instances=1,  # Never overlap crawl cycles
     )
 
-    # Add Continuous Real-Time Trend & Topic Detection (every 15 min)
+    # Add Continuous Real-Time Trend & Topic Detection (configurable interval)
     from app.services.analysis.semantic_trend_engine import global_semantic_engine
+    trend_min = getattr(config, "TREND_INTERVAL_MIN", 15)
     _scheduler.add_job(
         global_semantic_engine.run_trend_detection_cycle,
-        trigger=IntervalTrigger(minutes=15),
+        trigger=IntervalTrigger(minutes=trend_min),
         id="trend_detection_cycle",
         name="Real-Time Trend & Topic Detection",
         replace_existing=True,
         max_instances=1,
     )
     _scheduler.start()
-    logger.info("[Scheduler] Started — crawling every %d min, semantic trend detection every 15 min", interval_minutes)
+    logger.info("[Scheduler] Started — crawling every %d min, semantic trend detection every %d min", interval_minutes, trend_min)
 
     # Fire the first crawl immediately so user doesn't wait
     if run_immediately:
-        asyncio.get_event_loop().create_task(_fire_initial_crawl())
+        asyncio.create_task(_fire_initial_crawl())
 
 
 async def _fire_initial_crawl():

@@ -21,6 +21,7 @@ import sys
 import os
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', '..', '..'))
 import config
+from app.services.analysis.reranker import reranker_engine
 
 logger = logging.getLogger("trinetra.analysis.rag")
 
@@ -86,6 +87,14 @@ class SentinelRAGEngine:
         velocity_metrics = temporal_dynamics.get("velocity_metrics", {})
         peak_velocity = velocity_metrics.get("peak_comment_velocity", 0)
         spread_hours = velocity_metrics.get("spread_duration_hours", 0)
+
+        # Apply neural cross-encoder reranking to prioritize highest-fidelity cables
+        if news_articles and len(news_articles) > 3:
+            news_articles = reranker_engine.rerank(query, news_articles, top_k=10, min_score=0.01)
+        if social_posts and len(social_posts) > 3:
+            social_posts = reranker_engine.rerank(query, social_posts, top_k=8, min_score=0.01)
+        if dork_artifacts and len(dork_artifacts) > 3:
+            dork_artifacts = reranker_engine.rerank(query, dork_artifacts, top_k=6, min_score=0.01)
 
         # Build context lines
         news_lines = [

@@ -87,7 +87,10 @@ async def upsert_scan_result(session: AsyncSession, state: PipelineState) -> str
             status=ScanStatus.COMPLETED,
             content_json=normalized,
             source_url=normalized.get("source_url", ""),
-            platform=PlatformType(str(normalized.get("platform", "web")).lower()) if normalized.get("platform") else PlatformType.WEB,
+            platform=(lambda p: (
+                PlatformType(str(p).lower()) if p and hasattr(PlatformType, str(p).upper())
+                else PlatformType.OTHER
+            ))(normalized.get("platform")),
             content_type=normalized.get("content_type"),
             title=normalized.get("title", "")[:500],
             body_text=normalized.get("body_text", "")[:50000],
@@ -140,8 +143,7 @@ async def storage_node(state: PipelineState) -> dict:
                 logs = state.get("logs", [])
                 if logs:
                     await save_scan_logs(session, result_id, logs)
-
-                await session.commit()
+                # Session commits automatically upon exiting session.begin()
 
         duration_ms = int((time.time() - start) * 1000)
 

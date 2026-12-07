@@ -51,9 +51,15 @@ import FleetAutoSync from './components/FleetAutoSync';
 import FleetProxyHub from './components/FleetProxyHub';
 import FleetCookiePool from './components/FleetCookiePool';
 import ConfigurationPanel from './components/ConfigurationPanel';
+import TargetRegistry from './components/TargetRegistry';
+import { AppProvider } from './context/AppContext';
+import TopBar from './components/TopBar';
+import Sidebar from './components/Sidebar';
+import GlobalSearchModal from './components/GlobalSearchModal';
+
 
 /* ═══════════════════════════════════════════════════════════════════════════
-   TRINETRA — OSINT Intelligence Platform
+   SOCIAL SHERLOCK — AI Social Intelligence Platform
    Full-featured React SPA with dashboard, scans, targets, chat, user mgmt
    ═══════════════════════════════════════════════════════════════════════════ */
 
@@ -1246,214 +1252,6 @@ function PlatformBadge({ platform }) {
   );
 }
 
-// ─── Sidebar ─────────────────────────────────────────────────────────────────
-function Sidebar({ collapsed, onToggle }) {
-  const location = useLocation();
-  const navigate = useNavigate();
-  const user = getUser();
-
-  const handleLogout = () => { logout(); navigate('/login'); };
-
-  const navGroups = [
-    {
-      section: 'Command & Analytics',
-      items: [
-        { label: 'Command Center', path: '/', icon: <FiActivity size={16} /> },
-        { label: 'Investigation Vault', path: '/investigate', icon: <FiShield size={16} /> },
-        { label: 'Real-Time Trend Radar', path: '/trends', icon: <FiTrendingUp size={16} /> },
-        { label: 'Postgres Vault Explorer', path: '/vault', icon: <FiDatabase size={16} /> },
-      ]
-    },
-    {
-      section: 'Osam ScrapeFleet',
-      items: [
-        { label: 'Fleet Studio', path: '/fleet', icon: <FiRadio size={16} /> },
-        { label: 'Data Vault', path: '/fleet/vault', icon: <FiArchive size={16} /> },
-        { label: 'Network Intelligence', path: '/fleet/network', icon: <FiShare2 size={16} /> },
-        { label: 'Auto-Sync Engine', path: '/fleet/sync', icon: <FiRefreshCw size={16} /> },
-        { label: 'Proxy Hub', path: '/fleet/proxies', icon: <FiShield size={16} /> },
-        { label: 'Cookie Pool', path: '/fleet/cookies', icon: <FiKey size={16} /> },
-      ]
-    },
-    {
-      section: 'System & Control',
-      items: [
-        { label: 'System Configuration', path: '/config', icon: <FiSettings size={16} /> },
-        { label: 'Target Registry', path: '/targets', icon: <FiGlobe size={16} /> },
-        { label: 'Scan Audit Logs', path: '/scans', icon: <FiLayers size={16} /> },
-        { label: 'OSINT RAG Chat', path: '/chat', icon: <FiMessageSquare size={16} /> },
-      ]
-    }
-  ];
-
-  if (user?.role === 'superuser') {
-    navGroups[2].items.push({ label: 'User Management', path: '/users', icon: <FiUsers size={16} /> });
-  }
-
-  return (
-    <div className={`sidebar ${collapsed ? 'collapsed' : ''}`}>
-      {/* Header with Title & Collapse Toggle */}
-      <div className="sidebar-logo">
-        <Link 
-          to="/" 
-          className="sidebar-brand-link" 
-          title="Go to Main Dashboard"
-        >
-          <div className="logo-icon">
-            <svg viewBox="0 0 28 28" width="20" height="20" fill="none" xmlns="http://www.w3.org/2000/svg">
-              <path d="M14 6C8 6 3.5 11 2 14c1.5 3 6 8 12 8s10.5-5 12-8c-1.5-3-6-8-12-8z" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" fill="none"/>
-              <circle cx="14" cy="14" r="4.5" stroke="currentColor" strokeWidth="1.6" fill="none"/>
-              <circle cx="14" cy="14" r="1.8" fill="currentColor"/>
-              <line x1="14" y1="2" x2="14" y2="6.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round"/>
-              <line x1="9" y1="3.5" x2="10.5" y2="7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-              <line x1="19" y1="3.5" x2="17.5" y2="7" stroke="currentColor" strokeWidth="1.2" strokeLinecap="round"/>
-            </svg>
-          </div>
-          
-          {!collapsed && (
-            <div className="sidebar-title-block">
-              <h1 className="sidebar-brand-name">SOCIAL SHERLOCK</h1>
-            </div>
-          )}
-        </Link>
-
-        <button 
-          id="sidebar-toggle-btn"
-          className="sidebar-toggle-btn"
-          onClick={onToggle}
-          title={collapsed ? "Expand sidebar (Ctrl+B)" : "Collapse sidebar (Ctrl+B)"}
-          aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
-        >
-          <FiSidebar size={15} style={{ transform: collapsed ? 'scaleX(-1)' : 'none', transition: 'transform 0.2s' }} />
-        </button>
-      </div>
-
-      {/* Navigation Links Grouped */}
-      <nav className="sidebar-nav">
-        {navGroups.map((group, gIdx) => (
-          <div key={group.section || gIdx} style={{ marginBottom: 14 }}>
-            {!collapsed && (
-              <div
-                className="nav-section-label"
-                style={{
-                  padding: '6px 14px 4px',
-                  fontSize: 10,
-                  letterSpacing: '0.07em',
-                  color: '#64748b',
-                  textTransform: 'uppercase',
-                  fontWeight: 700
-                }}
-              >
-                {group.section}
-              </div>
-            )}
-            {group.items.map(item => (
-              <Link 
-                key={item.path} 
-                to={item.path}
-                className={`nav-link ${location.pathname === item.path ? 'active' : ''}`}
-                title={collapsed ? item.label : undefined}
-              >
-                <span className="nav-icon">{item.icon}</span> 
-                {!collapsed && <span>{item.label}</span>}
-              </Link>
-            ))}
-          </div>
-        ))}
-      </nav>
-
-      {/* Cyber Hardware & Fleet Telemetry Deck */}
-      {!collapsed ? (
-        <div className="telemetry-card">
-          <div className="telemetry-header">
-            <div className="telemetry-title">
-              <div className="telemetry-title-icon">
-                <FiActivity size={12} />
-              </div>
-              <span>Platform Telemetry</span>
-            </div>
-            <div className="telemetry-badge-live">
-              <span className="telemetry-dot"></span>
-              <span>Online</span>
-            </div>
-          </div>
-          <div className="telemetry-rows">
-            <div className="telemetry-row">
-              <span className="telemetry-label">
-                <FiDatabase size={11} /> Database
-              </span>
-              <span className="telemetry-val green">PG16 • :5436</span>
-            </div>
-            <div className="telemetry-row">
-              <span className="telemetry-label">
-                <FiLayers size={11} /> Vector Store
-              </span>
-              <span className="telemetry-val green">Qdrant • :6333</span>
-            </div>
-            <div className="telemetry-row">
-              <span className="telemetry-label">
-                <FiRadio size={11} /> Fleet Workers
-              </span>
-              <span className="telemetry-val cyan">7 Personas</span>
-            </div>
-            <div className="telemetry-row">
-              <span className="telemetry-label">
-                <FiCpu size={11} /> Gatekeeper
-              </span>
-              <span className="telemetry-val purple">Agentic AI</span>
-            </div>
-          </div>
-        </div>
-      ) : (
-        <div 
-          className="telemetry-collapsed"
-          onClick={onToggle}
-          title="Platform Telemetry: PostgreSQL (5436) | Qdrant (6333) | 7 Fleet Workers | Agentic AI (Click to expand)"
-        >
-          <FiActivity size={16} color="#1f6cc6" />
-          <span className="telemetry-dot"></span>
-        </div>
-      )}
-
-      {/* User Management & Sign Out Footer */}
-      {!collapsed ? (
-        <div className="sidebar-footer">
-          <div className="user-profile-bar">
-            <div className="user-avatar-circle">
-              {(user?.username || 'A')[0].toUpperCase()}
-            </div>
-            <div className="user-info-text">
-              <div className="user-name">{user?.username || 'Analyst'}</div>
-              <div className="user-role-tag">{user?.role || 'operator'}</div>
-            </div>
-          </div>
-          <button className="sidebar-signout-btn" onClick={handleLogout} title="Sign Out">
-            <FiLogOut size={14} />
-            <span>Sign Out</span>
-          </button>
-        </div>
-      ) : (
-        <div className="sidebar-footer-collapsed">
-          <div 
-            className="user-avatar-circle"
-            title={`User: ${user?.username || 'Analyst'} (${user?.role || 'operator'})`}
-          >
-            {(user?.username || 'O')[0].toUpperCase()}
-          </div>
-          <button 
-            className="sidebar-signout-icon-btn" 
-            onClick={handleLogout} 
-            title="Sign Out"
-          >
-            <FiLogOut size={16} />
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-
 // ─── Protected Route ─────────────────────────────────────────────────────────
 function ProtectedRoute({ children }) {
   // If no auth token, auto-assign default demo operator session so user doesn't get blocked
@@ -1466,7 +1264,7 @@ function ProtectedRoute({ children }) {
 // ─── App Root ────────────────────────────────────────────────────────────────
 export default function App() {
   const [collapsed, setCollapsed] = useState(() => {
-    return (localStorage.getItem('social_sherlock_sidebar_collapsed') ?? localStorage.getItem('trinetra_sidebar_collapsed')) === 'true';
+    return localStorage.getItem('social_sherlock_sidebar_collapsed') === 'true';
   });
 
   const toggleSidebar = () => {
@@ -1489,40 +1287,45 @@ export default function App() {
   }, []);
 
   return (
-    <BrowserRouter>
-      <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/*" element={
-          <ProtectedRoute>
-            <div className={`app-layout ${collapsed ? 'sidebar-collapsed' : ''}`}>
-              <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
-              <div className="main-content" style={{ padding: 0 }}>
-                <Routes>
-                  <Route path="/" element={<CyberCommandDashboard />} />
-                  <Route path="/dashboard" element={<CyberCommandDashboard />} />
-                  <Route path="/investigate" element={<InvestigationVaultView />} />
-                  <Route path="/vault-investigation" element={<InvestigationVaultView />} />
-                  <Route path="/trends" element={<RealTimeTrendRadar />} />
-                  <Route path="/vault" element={<PostgresVaultExplorer />} />
-                  <Route path="/database-vault" element={<PostgresVaultExplorer />} />
-                  <Route path="/fleet" element={<FleetStudio />} />
-                  <Route path="/fleet/vault" element={<FleetDataVault />} />
-                  <Route path="/fleet/network" element={<FleetNetworkGraph />} />
-                  <Route path="/fleet/sync" element={<FleetAutoSync />} />
-                  <Route path="/fleet/proxies" element={<FleetProxyHub />} />
-                  <Route path="/fleet/cookies" element={<FleetCookiePool />} />
-                  <Route path="/config" element={<ConfigurationPanel />} />
-                  <Route path="/targets" element={<TargetsPage />} />
-                  <Route path="/scans" element={<ScansPage />} />
-                  <Route path="/chat" element={<ChatPage />} />
-                  <Route path="/users" element={<UsersPage />} />
-                </Routes>
+    <AppProvider>
+      <BrowserRouter>
+        <GlobalSearchModal />
+        <Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/*" element={
+            <ProtectedRoute>
+              <div className={`app-shell ${collapsed ? 'collapsed' : ''}`}>
+                <Sidebar collapsed={collapsed} onToggle={toggleSidebar} />
+                <div className="app-main-content">
+                  <TopBar />
+                  <div className="page-view-container">
+                    <Routes>
+                      <Route path="/" element={<CyberCommandDashboard />} />
+                      <Route path="/dashboard" element={<CyberCommandDashboard />} />
+                      <Route path="/investigate" element={<InvestigationVaultView />} />
+                      <Route path="/vault-investigation" element={<InvestigationVaultView />} />
+                      <Route path="/trends" element={<RealTimeTrendRadar />} />
+                      <Route path="/vault" element={<PostgresVaultExplorer />} />
+                      <Route path="/database-vault" element={<PostgresVaultExplorer />} />
+                      <Route path="/fleet" element={<FleetStudio />} />
+                      <Route path="/fleet/vault" element={<FleetDataVault />} />
+                      <Route path="/fleet/network" element={<FleetNetworkGraph />} />
+                      <Route path="/fleet/sync" element={<FleetAutoSync />} />
+                      <Route path="/fleet/proxies" element={<FleetProxyHub />} />
+                      <Route path="/fleet/cookies" element={<FleetCookiePool />} />
+                      <Route path="/config" element={<ConfigurationPanel />} />
+                      <Route path="/targets" element={<TargetRegistry />} />
+                      <Route path="/scans" element={<ScansPage />} />
+                      <Route path="/chat" element={<ChatPage />} />
+                      <Route path="/users" element={<UsersPage />} />
+                    </Routes>
+                  </div>
+                </div>
               </div>
-            </div>
-          </ProtectedRoute>
-        } />
-      </Routes>
-    </BrowserRouter>
+            </ProtectedRoute>
+          } />
+        </Routes>
+      </BrowserRouter>
+    </AppProvider>
   );
 }
-

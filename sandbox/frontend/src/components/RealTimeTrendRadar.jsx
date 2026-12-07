@@ -1,27 +1,41 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import IngestionSourcesModal from './IngestionSourcesModal';
 import {
-  FiActivity,
   FiZap,
-  FiTrendingUp,
-  FiTrendingDown,
-  FiGlobe,
-  FiSearch,
   FiRefreshCw,
-  FiClock,
-  FiShield,
-  FiExternalLink,
+  FiSearch,
   FiSliders,
+  FiChevronDown,
+  FiChevronUp,
+  FiArrowUpRight,
+  FiExternalLink,
+  FiClock,
   FiLayers,
-  FiFilter,
-  FiCheckCircle,
-  FiAlertTriangle,
-  FiUser,
-  FiHeart,
-  FiRepeat,
-  FiMessageSquare,
-  FiEye
+  FiX
 } from 'react-icons/fi';
+import {
+  FaTwitter,
+  FaInstagram,
+  FaRedditAlien,
+  FaYoutube,
+  FaTelegramPlane
+} from 'react-icons/fa';
+
+import PageHeader from './ui/PageHeader';
+import KpiStrip from './ui/KpiStrip';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
+import Inspector from './ui/Inspector';
+
+function getPlatformIcon(platform = '') {
+  const p = platform.toLowerCase();
+  if (p.includes('twitter') || p === 'x') return <FaTwitter size={12} />;
+  if (p.includes('instagram')) return <FaInstagram size={12} />;
+  if (p.includes('reddit')) return <FaRedditAlien size={12} />;
+  if (p.includes('youtube')) return <FaYoutube size={12} />;
+  if (p.includes('telegram')) return <FaTelegramPlane size={12} />;
+  return null;
+}
 
 export default function RealTimeTrendRadar({ onSelectTopicForVault }) {
   const [trends, setTrends] = useState([]);
@@ -29,18 +43,29 @@ export default function RealTimeTrendRadar({ onSelectTopicForVault }) {
   const [refreshing, setRefreshing] = useState(false);
   const [lastSweep, setLastSweep] = useState(null);
   const [error, setError] = useState(null);
+
+  // Single filter row state
   const [selectedTrajectory, setSelectedTrajectory] = useState('ALL');
   const [selectedCategory, setSelectedCategory] = useState('ALL');
   const [selectedPlatform, setSelectedPlatform] = useState('ALL');
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeModalTrend, setActiveModalTrend] = useState(null);
+
+  // Expandable sub-events map
+  const [expandedSubEvents, setExpandedSubEvents] = useState({});
+  const [expandedSummaries, setExpandedSummaries] = useState({});
+
+  // Deep Scrape & Stream Modal State
   const [scrapingStatus, setScrapingStatus] = useState({});
   const [activeScrapedResult, setActiveScrapedResult] = useState(null);
-  const [expandedMasterIds, setExpandedMasterIds] = useState({});
   const [showSourceModal, setShowSourceModal] = useState(false);
+  const [selectedTrendForInspector, setSelectedTrendForInspector] = useState(null);
 
-  const toggleExpandMaster = (id) => {
-    setExpandedMasterIds(prev => ({ ...prev, [id]: !prev[id] }));
+  const toggleSubEvents = (id) => {
+    setExpandedSubEvents((prev) => ({ ...prev, [id]: !prev[id] }));
+  };
+
+  const toggleSummary = (id) => {
+    setExpandedSummaries((prev) => ({ ...prev, [id]: !prev[id] }));
   };
 
   const fetchTrends = async () => {
@@ -62,7 +87,6 @@ export default function RealTimeTrendRadar({ onSelectTopicForVault }) {
 
   useEffect(() => {
     fetchTrends();
-    // Auto-refresh every 60 seconds
     const timer = setInterval(fetchTrends, 60000);
     return () => clearInterval(timer);
   }, []);
@@ -88,788 +112,504 @@ export default function RealTimeTrendRadar({ onSelectTopicForVault }) {
     const plat = ['reddit', 'telegram', 'x', 'twitter'].includes(rawPlat.toLowerCase())
       ? (rawPlat.toLowerCase() === 'twitter' ? 'x' : rawPlat.toLowerCase())
       : 'x';
-    setScrapingStatus(prev => ({ ...prev, [trendId]: 'running' }));
+    setScrapingStatus((prev) => ({ ...prev, [trendId]: 'running' }));
     try {
       const res = await fetch(`/api/trends/${trendId}/deep-scrape?platform=${plat}&posts_count=15`, {
-        method: 'POST'
+        method: 'POST',
       });
       const data = await res.json();
       if (data.success && data.posts && data.posts.length > 0) {
-        setScrapingStatus(prev => ({ ...prev, [trendId]: 'success' }));
+        setScrapingStatus((prev) => ({ ...prev, [trendId]: 'success' }));
       } else {
-        setScrapingStatus(prev => ({ ...prev, [trendId]: 'done' }));
+        setScrapingStatus((prev) => ({ ...prev, [trendId]: 'done' }));
       }
       setActiveScrapedResult({ trend, data });
     } catch (err) {
-      setScrapingStatus(prev => ({ ...prev, [trendId]: 'failed' }));
+      setScrapingStatus((prev) => ({ ...prev, [trendId]: 'failed' }));
       setActiveScrapedResult({
         trend,
-        data: { success: false, error: err.message || 'Scrape request failed', posts: [] }
+        data: { success: false, error: err.message || 'Scrape request failed', posts: [] },
       });
     }
   };
 
-  // Filter trends
-  const filteredTrends = trends.filter(t => {
-    if (selectedTrajectory !== 'ALL' && t.trajectory !== selectedTrajectory) return false;
-    if (selectedCategory !== 'ALL' && t.category !== selectedCategory) return false;
-    if (selectedPlatform !== 'ALL') {
-      if (selectedPlatform === 'INDIA') {
-        if (!t.is_india_relevant && t.region !== 'IN') return false;
-      } else {
-        const matchPlat = (t.platforms || []).some(p => {
-          if (selectedPlatform === 'x') return p === 'x' || p === 'twitter';
-          return p === selectedPlatform;
-        });
-        if (!matchPlat) return false;
-      }
-    }
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      const matchName = t.topic_name.toLowerCase().includes(q);
-      const matchCategory = t.category.toLowerCase().includes(q);
-      const matchSamples = t.sample_titles.some(s => s.toLowerCase().includes(q));
-      if (!matchName && !matchCategory && !matchSamples) return false;
-    }
-    return true;
-  });
+  // Categories list
+  const categories = useMemo(() => {
+    const set = new Set();
+    trends.forEach((t) => {
+      if (t.category) set.add(t.category);
+    });
+    return Array.from(set);
+  }, [trends]);
 
-  const getTrajectoryBadge = (traj) => {
+  // Filter trends
+  const filteredTrends = useMemo(() => {
+    return trends.filter((t) => {
+      if (selectedTrajectory !== 'ALL') {
+        const mapped = t.trajectory || 'EMERGING';
+        if (selectedTrajectory === 'EMERGING' && mapped !== 'EMERGING') return false;
+        if (selectedTrajectory === 'SURGING' && mapped !== 'VIRAL_SURGE') return false;
+        if (selectedTrajectory === 'PEAKING' && mapped !== 'PEAK_SATURATION') return false;
+        if (selectedTrajectory === 'FADING' && mapped !== 'FADING' && mapped !== 'SUBSIDING') return false;
+      }
+      if (selectedCategory !== 'ALL' && t.category !== selectedCategory) return false;
+      if (selectedPlatform !== 'ALL') {
+        const match = (t.platforms || []).some((p) => p.toLowerCase() === selectedPlatform.toLowerCase());
+        if (!match) return false;
+      }
+      if (searchQuery.trim()) {
+        const q = searchQuery.toLowerCase();
+        const matchName = (t.topic_name || '').toLowerCase().includes(q);
+        const matchCategory = (t.category || '').toLowerCase().includes(q);
+        const matchSamples = (t.sample_titles || []).some((s) => s.toLowerCase().includes(q));
+        if (!matchName && !matchCategory && !matchSamples) return false;
+      }
+      return true;
+    });
+  }, [trends, selectedTrajectory, selectedCategory, selectedPlatform, searchQuery]);
+
+  const emergingCount = trends.filter((t) => t.trajectory === 'EMERGING').length;
+  const surgingCount = trends.filter((t) => t.trajectory === 'VIRAL_SURGE').length;
+
+  const getTrajectoryStatus = (traj) => {
     switch (traj) {
       case 'EMERGING':
-        return (
-          <span style={{
-            background: 'rgba(16, 185, 129, 0.15)',
-            color: '#10b981',
-            border: '1px solid rgba(16, 185, 129, 0.4)',
-            padding: '4px 10px',
-            borderRadius: 8,
-            fontSize: 11,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            boxShadow: '0 0 12px rgba(16, 185, 129, 0.2)'
-          }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#10b981', animation: 'pulse 1.5s infinite' }}></span>
-            ⚡ EMERGING BREAKOUT
-          </span>
-        );
+        return { status: 'success', label: 'Emerging' };
       case 'VIRAL_SURGE':
-        return (
-          <span style={{
-            background: 'rgba(249, 115, 22, 0.15)',
-            color: '#f97316',
-            border: '1px solid rgba(249, 115, 22, 0.4)',
-            padding: '4px 10px',
-            borderRadius: 8,
-            fontSize: 11,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5,
-            boxShadow: '0 0 12px rgba(249, 115, 22, 0.2)'
-          }}>
-            <span style={{ width: 6, height: 6, borderRadius: '50%', background: '#f97316', animation: 'pulse 1s infinite' }}></span>
-            🔥 VIRAL SURGE
-          </span>
-        );
+        return { status: 'warning', label: 'Surging' };
       case 'PEAK_SATURATION':
-        return (
-          <span style={{
-            background: 'rgba(168, 85, 247, 0.15)',
-            color: '#a855f7',
-            border: '1px solid rgba(168, 85, 247, 0.4)',
-            padding: '4px 10px',
-            borderRadius: 8,
-            fontSize: 11,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5
-          }}>
-            📈 PEAK SATURATION
-          </span>
-        );
+        return { status: 'critical', label: 'Peaking' };
       default:
-        return (
-          <span style={{
-            background: 'rgba(148, 163, 184, 0.15)',
-            color: '#94a3b8',
-            border: '1px solid rgba(148, 163, 184, 0.3)',
-            padding: '4px 10px',
-            borderRadius: 8,
-            fontSize: 11,
-            fontWeight: 700,
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 5
-          }}>
-            📉 SUBSIDING
-          </span>
-        );
-    }
-  };
-
-  const getPlatformIcon = (plat) => {
-    switch (plat.toLowerCase()) {
-      case 'reddit':
-        return <span style={{ color: '#ff4500' }}>Reddit</span>;
-      case 'telegram':
-        return <span style={{ color: '#229ED9' }}>Telegram</span>;
-      case 'youtube':
-        return <span style={{ color: '#ef4444' }}>YouTube</span>;
-      case 'google_trends':
-        return <span style={{ color: '#4285f4' }}>Google Trends</span>;
-      case 'press':
-        return <span style={{ color: '#06b6d4' }}>Press Wire</span>;
-      case 'x':
-      case 'twitter':
-        return <span style={{ color: '#38bdf8' }}>X (Twitter)</span>;
-      default:
-        return <span>{plat}</span>;
+        return { status: 'neutral', label: 'Fading' };
     }
   };
 
   return (
-    <div className="trends-radar-container" style={{ padding: '24px 32px', maxWidth: 1400, margin: '0 auto' }}>
-      
-      {/* ── Top Header & Telemetry Deck ───────────────────────── */}
-      <div style={{
-        background: 'linear-gradient(135deg, rgba(17, 24, 39, 0.95), rgba(30, 41, 59, 0.85))',
-        borderRadius: 16,
-        border: '1px solid rgba(59, 130, 246, 0.25)',
-        padding: '24px 28px',
-        marginBottom: 24,
-        boxShadow: '0 8px 32px rgba(0, 0, 0, 0.4)',
-        position: 'relative',
-        overflow: 'hidden'
-      }}>
-        <div style={{
-          position: 'absolute',
-          top: -40,
-          right: -40,
-          width: 200,
-          height: 200,
-          background: 'radial-gradient(circle, rgba(59, 130, 246, 0.15) 0%, transparent 70%)',
-          pointerEvents: 'none'
-        }} />
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 16 }}>
-          <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}>
-              <div style={{
-                background: 'rgba(59, 130, 246, 0.2)',
-                border: '1px solid rgba(59, 130, 246, 0.5)',
-                width: 38,
-                height: 38,
-                borderRadius: 10,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                color: '#60a5fa'
-              }}>
-                <FiZap size={20} />
-              </div>
-              <div>
-                <h1 style={{ margin: 0, fontSize: 24, fontWeight: 800, color: '#f8fafc', letterSpacing: '-0.02em' }}>
-                  REAL-TIME TREND & TOPIC RADAR
-                </h1>
-                <p style={{ margin: 0, fontSize: 13, color: '#94a3b8' }}>
-                  Continuous Autonomous Multi-Stream Ingestion • Chronological Momentum & Trajectory Prediction
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <div style={{
-              background: 'rgba(15, 23, 42, 0.7)',
-              border: '1px solid rgba(255, 255, 255, 0.08)',
-              padding: '8px 14px',
-              borderRadius: 10,
-              fontSize: 12,
-              color: '#94a3b8',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8
-            }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#10b981', boxShadow: '0 0 8px #10b981' }}></span>
-              <span>Watcher: <strong>Continuous (15m cycle)</strong></span>
-            </div>
-
-            <button
+    <div className="trends-radar-page" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* ─── Canonical PageHeader (§8.4) ─── */}
+      <PageHeader
+        icon={<FiZap size={18} style={{ color: 'var(--accent)' }} />}
+        title="Trend Radar"
+        subtitle="Continuous multi-stream ingestion · Momentum & trajectory monitoring"
+        freshness={lastSweep ? `Last sweep: ${new Date(lastSweep).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : 'Watcher: 15m cycle'}
+        onRefresh={handleForceRefresh}
+        refreshing={refreshing}
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={FiSliders}
               onClick={() => setShowSourceModal(true)}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 16px',
-                borderRadius: 10,
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: 'pointer',
-                background: 'rgba(30, 41, 59, 0.7)',
-                border: '1px solid rgba(56, 189, 248, 0.4)',
-                color: '#38bdf8',
-                transition: 'all 0.2s'
-              }}
-              onMouseEnter={e => e.currentTarget.style.background = 'rgba(56, 189, 248, 0.15)'}
-              onMouseLeave={e => e.currentTarget.style.background = 'rgba(30, 41, 59, 0.7)'}
             >
-              <FiSliders size={14} />
-              <span>Configure Streams</span>
-            </button>
-
-            <button
+              Configure Streams
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              icon={FiRefreshCw}
+              loading={refreshing}
               onClick={handleForceRefresh}
-              disabled={refreshing}
-              className="btn btn-secondary"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 8,
-                padding: '8px 16px',
-                borderRadius: 10,
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: refreshing ? 'not-allowed' : 'pointer'
-              }}
             >
-              <FiRefreshCw size={14} className={refreshing ? 'spin' : ''} />
-              {refreshing ? 'Scanning Feeds...' : 'Refresh Radar'}
-            </button>
+              Refresh Radar
+            </Button>
           </div>
-        </div>
+        }
+      />
 
-        {/* Telemetry Metrics Bar */}
-        <div style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-          gap: 16,
-          marginTop: 20,
-          paddingTop: 16,
-          borderTop: '1px solid rgba(255, 255, 255, 0.08)'
-        }}>
-          <div>
-            <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Total Trends Tracked</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{trends.length} Topics</div>
-          </div>
-          <div>
-            <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Emerging Early Breakouts</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-              {trends.filter(t => t.trajectory === 'EMERGING').length} Signals
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Viral Surges Active</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#f97316', marginTop: 2 }}>
-              {trends.filter(t => t.trajectory === 'VIRAL_SURGE').length} Exploding
-            </div>
-          </div>
-          <div>
-            <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Streams Monitored</div>
-            <div style={{ fontSize: 20, fontWeight: 800, color: '#c084fc', marginTop: 2 }}>9 Cross-Platform</div>
-          </div>
-        </div>
-      </div>
+      {/* ─── KPI Strip (§8.4) ─── */}
+      <KpiStrip
+        items={[
+          {
+            label: 'Total Trends Tracked',
+            value: trends.length,
+            subtext: 'Cross-platform narrative clusters',
+          },
+          {
+            label: 'Emerging Breakouts',
+            value: emergingCount,
+            subtext: 'Early acceleration signals',
+          },
+          {
+            label: 'Viral Surges Active',
+            value: surgingCount,
+            subtext: 'High velocity spikes',
+            statusDot: surgingCount > 0 ? 'warning' : 'ok',
+          },
+          {
+            label: 'Streams Monitored',
+            value: '9 Streams',
+            subtext: 'News Wire, X, Reddit, Telegram, YouTube',
+          },
+        ]}
+      />
 
-      {/* ── Filters & Search Toolbar ──────────────────────────── */}
-      <div style={{
-        display: 'flex',
-        justifyContent: 'space-between',
-        alignItems: 'center',
-        flexWrap: 'wrap',
-        gap: 14,
-        marginBottom: 20
-      }}>
-        {/* Trajectory Pills */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+      {/* ─── Single Filter Row (§8.4) ─── */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: '12px',
+          backgroundColor: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: '8px 14px',
+        }}
+      >
+        {/* Left: Trajectory Segmented Control */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
           {[
-            { id: 'ALL', label: 'All Trajectories' },
-            { id: 'EMERGING', label: '⚡ Emerging' },
-            { id: 'VIRAL_SURGE', label: '🔥 Viral Surge' },
-            { id: 'PEAK_SATURATION', label: '📈 Peaking' },
-            { id: 'SUBSIDING', label: '📉 Subsiding' },
-          ].map(pill => (
-            <button
-              key={pill.id}
-              onClick={() => setSelectedTrajectory(pill.id)}
-              style={{
-                background: selectedTrajectory === pill.id ? 'var(--accent-cyan, #06b6d4)' : 'rgba(30, 41, 59, 0.6)',
-                color: selectedTrajectory === pill.id ? '#0f172a' : '#cbd5e1',
-                border: '1px solid',
-                borderColor: selectedTrajectory === pill.id ? 'transparent' : 'rgba(255, 255, 255, 0.08)',
-                padding: '6px 14px',
-                borderRadius: 20,
-                fontSize: 12,
-                fontWeight: 700,
-                cursor: 'pointer',
-                transition: 'all 0.2s'
-              }}
-            >
-              {pill.label}
-            </button>
-          ))}
-        </div>
-
-        {/* Category & Search Filter */}
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          <select
-            value={selectedCategory}
-            onChange={e => setSelectedCategory(e.target.value)}
-            style={{
-              background: 'rgba(30, 41, 59, 0.8)',
-              border: '1px solid rgba(255, 255, 255, 0.1)',
-              color: '#e2e8f0',
-              padding: '8px 12px',
-              borderRadius: 10,
-              fontSize: 12,
-              fontWeight: 600,
-              outline: 'none'
-            }}
-          >
-            <option value="ALL">All Categories</option>
-            <option value="Tech & AI">Tech & AI</option>
-            <option value="Geopolitics & Defense">Geopolitics & Defense</option>
-            <option value="Markets & Finance">Markets & Finance</option>
-            <option value="Cyber & Intelligence">Cyber & Intelligence</option>
-            <option value="Global Discourse">Global Discourse</option>
-          </select>
-
-          <div style={{ position: 'relative' }}>
-            <FiSearch size={14} style={{ position: 'absolute', left: 12, top: 11, color: '#64748b' }} />
-            <input
-              type="text"
-              placeholder="Search trending topics..."
-              value={searchQuery}
-              onChange={e => setSearchQuery(e.target.value)}
-              style={{
-                background: 'rgba(30, 41, 59, 0.8)',
-                border: '1px solid rgba(255, 255, 255, 0.1)',
-                color: '#f8fafc',
-                padding: '8px 14px 8px 34px',
-                borderRadius: 10,
-                fontSize: 12,
-                outline: 'none',
-                width: 220
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Platform Source Pills */}
-        <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', width: '100%', alignItems: 'center', paddingTop: 6 }}>
-          <span style={{ fontSize: 11, color: '#64748b', fontWeight: 700, marginRight: 4, letterSpacing: '0.05em' }}>
-            PLATFORMS:
-          </span>
-          {[
-            { id: 'ALL', label: 'All Sources', color: '#0ea5e9' },
-            { id: 'INDIA', label: '🇮🇳 India Specific', color: '#f59e0b' },
-            { id: 'reddit', label: '🔴 Reddit', color: '#ff4500' },
-            { id: 'telegram', label: '✈️ Telegram', color: '#229ED9' },
-            { id: 'youtube', label: '▶️ YouTube', color: '#ef4444' },
-            { id: 'x', label: '𝕏 X (Twitter)', color: '#38bdf8' },
-          ].map(p => {
-            const count = p.id === 'ALL'
-              ? trends.length
-              : p.id === 'INDIA'
-                ? trends.filter(t => t.is_india_relevant || t.region === 'IN').length
-                : trends.filter(t => (t.platforms || []).some(plat => p.id === 'x' ? (plat === 'x' || plat === 'twitter') : plat === p.id)).length;
-            const isSelected = selectedPlatform === p.id;
+            { id: 'ALL', label: 'All' },
+            { id: 'EMERGING', label: 'Emerging' },
+            { id: 'SURGING', label: 'Surging' },
+            { id: 'PEAKING', label: 'Peaking' },
+            { id: 'FADING', label: 'Fading' },
+          ].map((seg) => {
+            const isActive = selectedTrajectory === seg.id;
             return (
               <button
-                key={p.id}
-                onClick={() => setSelectedPlatform(p.id)}
-                style={{
-                  background: isSelected ? p.color : 'rgba(30, 41, 59, 0.5)',
-                  color: isSelected ? '#ffffff' : '#94a3b8',
-                  border: '1px solid',
-                  borderColor: isSelected ? p.color : 'rgba(255, 255, 255, 0.08)',
-                  padding: '4px 12px',
-                  borderRadius: 16,
-                  fontSize: 11,
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  transition: 'all 0.2s',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: 6
-                }}
+                key={seg.id}
+                type="button"
+                onClick={() => setSelectedTrajectory(seg.id)}
+                className={`ui-btn ui-btn-sm ${isActive ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                style={{ fontSize: '11.5px', padding: '4px 10px' }}
               >
-                <span>{p.label}</span>
-                <span style={{
-                  background: isSelected ? 'rgba(0,0,0,0.25)' : 'rgba(255,255,255,0.08)',
-                  padding: '1px 6px',
-                  borderRadius: 10,
-                  fontSize: 10
-                }}>
-                  {count}
-                </span>
+                {seg.label}
               </button>
             );
           })}
         </div>
+
+        {/* Right: Category Dropdown + Platform Dropdown + Search Input */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          {/* Category Dropdown */}
+          <select
+            value={selectedCategory}
+            onChange={(e) => setSelectedCategory(e.target.value)}
+            style={{
+              backgroundColor: 'var(--bg-surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '4px 8px',
+              fontSize: '12px',
+              color: 'var(--text-primary)',
+              outline: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="ALL">All Categories</option>
+            {categories.map((c) => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+
+          {/* Platform Dropdown with counts */}
+          <select
+            value={selectedPlatform}
+            onChange={(e) => setSelectedPlatform(e.target.value)}
+            style={{
+              backgroundColor: 'var(--bg-surface-2)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-sm)',
+              padding: '4px 8px',
+              fontSize: '12px',
+              color: 'var(--text-primary)',
+              outline: 'none',
+              cursor: 'pointer',
+            }}
+          >
+            <option value="ALL">All Platforms</option>
+            <option value="x">X / Twitter</option>
+            <option value="reddit">Reddit</option>
+            <option value="telegram">Telegram</option>
+            <option value="youtube">YouTube</option>
+            <option value="press">Press Wire</option>
+          </select>
+
+          {/* Search Input */}
+          <div style={{ position: 'relative', width: '220px' }}>
+            <FiSearch
+              size={12}
+              style={{
+                position: 'absolute',
+                left: '8px',
+                top: '50%',
+                transform: 'translateY(-50%)',
+                color: 'var(--text-muted)',
+              }}
+            />
+            <input
+              type="text"
+              placeholder="Search topics..."
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              style={{
+                width: '100%',
+                backgroundColor: 'var(--bg-surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '4px 8px 4px 26px',
+                fontSize: '12px',
+                color: 'var(--text-primary)',
+                outline: 'none',
+              }}
+            />
+          </div>
+        </div>
       </div>
 
-      {/* ── Trend Cards Grid ─────────────────────────────────── */}
-      {loading ? (
-        <div style={{ textAlign: 'center', padding: '80px 0', color: '#94a3b8' }}>
-          <FiRefreshCw size={28} className="spin" style={{ marginBottom: 12, color: '#38bdf8' }} />
-          <div style={{ fontSize: 16, fontWeight: 600 }}>Executing Continuous Multi-Stream Sweep...</div>
-          <div style={{ fontSize: 13, color: '#64748b', marginTop: 4 }}>Aggregating Reddit Rising, Google Trends, and Global Breaking Wire streams</div>
-        </div>
-      ) : filteredTrends.length === 0 ? (
-        <div style={{ textAlign: 'center', padding: '60px 0', color: '#64748b', background: 'rgba(30, 41, 59, 0.3)', borderRadius: 16 }}>
-          <FiAlertTriangle size={32} style={{ marginBottom: 10, color: '#f59e0b' }} />
-          <div style={{ fontSize: 15, fontWeight: 600, color: '#cbd5e1' }}>No trends match active filters</div>
-          <div style={{ fontSize: 13, marginTop: 4 }}>Try clearing the search query or selecting 'All Trajectories'.</div>
+      {/* ─── Responsive Grid (§8.4) ─── */}
+      {filteredTrends.length === 0 ? (
+        <div
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '48px 24px',
+            textAlign: 'center',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          <p style={{ margin: 0, fontSize: '13px' }}>
+            No trend vectors matched the selected criteria.
+          </p>
         </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(420px, 1fr))', gap: 18 }}>
-          {filteredTrends.map((trend, idx) => {
-            const scrapeState = scrapingStatus[trend.trend_id];
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 420px), 1fr))',
+            gap: '16px',
+            alignItems: 'stretch',
+          }}
+        >
+          {filteredTrends.map((t, idx) => {
+            const trendId = t.trend_id || `trend-${idx}`;
+            const rank = idx + 1;
+            const traj = getTrajectoryStatus(t.trajectory);
+            const score = Math.round(t.virality_score ?? t.momentum_score ?? t.score ?? 50);
+            const velocity = Number(t.velocity_per_hour ?? t.velocity_score ?? t.velocity ?? t.growth_rate ?? 0);
+            const momentumVal = t.acceleration_factor ?? t.momentum ?? (score / 40);
+            const summaryText = t.executive_summary || t.summary || '';
+            const subEvents = (t.related_observations || t.sample_titles || []).filter(
+              (obs) => obs && obs.trim().toLowerCase() !== (t.topic_name || '').trim().toLowerCase()
+            );
+            const isSubExpanded = Boolean(expandedSubEvents[trendId]);
+            const isSummaryExpanded = Boolean(expandedSummaries[trendId]);
+            const scrapeState = scrapingStatus[trendId];
 
             return (
               <div
-                key={trend.trend_id}
+                key={trendId}
                 style={{
-                  background: 'rgba(23, 30, 46, 0.9)',
-                  borderRadius: 14,
-                  border: '1px solid rgba(255, 255, 255, 0.08)',
-                  padding: '20px 22px',
+                  backgroundColor: 'var(--bg-surface)',
+                  border: '1px solid var(--border)',
+                  borderRadius: 'var(--radius-md)',
+                  padding: '16px',
                   display: 'flex',
                   flexDirection: 'column',
                   justifyContent: 'space-between',
-                  transition: 'transform 0.2s, border-color 0.2s',
-                  boxShadow: '0 4px 20px rgba(0, 0, 0, 0.25)'
+                  gap: '12px',
+                  transition: 'border-color 0.15s ease',
                 }}
               >
+                {/* Card Header: Category + Momentum Score (Labelled!) + Status */}
                 <div>
-                  {/* Card Header: Rank, Trajectory, Category */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                      <span style={{
-                        background: 'rgba(59, 130, 246, 0.15)',
-                        color: '#60a5fa',
-                        fontSize: 12,
-                        fontWeight: 800,
-                        padding: '3px 8px',
-                        borderRadius: 6,
-                        border: '1px solid rgba(59, 130, 246, 0.3)'
-                      }}>
-                        #{idx + 1}
-                      </span>
-                      <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
-                        {trend.category}
-                      </span>
-                      {trend.sub_trends_count > 1 && (
-                        <span style={{
-                          background: 'rgba(168, 85, 247, 0.2)',
-                          color: '#c084fc',
-                          fontSize: 10,
-                          fontWeight: 800,
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          border: '1px solid rgba(168, 85, 247, 0.4)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4
-                        }}>
-                          👑 MASTER ({trend.sub_trends_count} EVENTS)
-                        </span>
-                      )}
-                      {(trend.is_india_relevant || trend.region === 'IN') && (
-                        <span style={{
-                          background: 'rgba(245, 158, 11, 0.18)',
-                          color: '#fbbf24',
-                          fontSize: 10,
-                          fontWeight: 800,
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          border: '1px solid rgba(245, 158, 11, 0.45)',
-                          display: 'inline-flex',
-                          alignItems: 'center',
-                          gap: 4
-                        }}>
-                          🇮🇳 INDIA
-                        </span>
-                      )}
-                    </div>
-
-                    {getTrajectoryBadge(trend.trajectory)}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)', fontFamily: 'var(--font-mono)' }}>
+                      #{rank} · {t.category || 'General'}
+                    </span>
+                    <span
+                      style={{
+                        fontSize: '11px',
+                        color: 'var(--text-primary)',
+                        fontVariantNumeric: 'tabular-nums',
+                        fontWeight: 600,
+                      }}
+                      title="Momentum score calculated across multi-platform velocity and engagement acceleration (0-100)"
+                    >
+                      Momentum score {score}/100
+                    </span>
                   </div>
 
-                  {/* Topic Title & Virality Meter */}
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 12, marginBottom: 8 }}>
-                    <h3 style={{ margin: 0, fontSize: 19, fontWeight: 800, color: '#f8fafc', wordBreak: 'break-word' }}>
-                      {trend.topic_name}
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '8px' }}>
+                    <h3
+                      style={{
+                        margin: 0,
+                        fontSize: '14px',
+                        fontWeight: 600,
+                        color: 'var(--text-primary)',
+                        lineHeight: 1.4,
+                      }}
+                    >
+                      {t.topic_name}
                     </h3>
-                    <div style={{ textAlign: 'right', flexShrink: 0 }}>
-                      <span style={{ fontSize: 18, fontWeight: 800, color: '#38bdf8' }}>
-                        {trend.virality_score}
-                      </span>
-                      <span style={{ fontSize: 11, color: '#64748b' }}>/100</span>
-                    </div>
+                    <Chip type="status" status={traj.status} label={traj.label} />
                   </div>
+                </div>
 
-                  {/* Groq Executive Intelligence Brief */}
-                  {trend.executive_summary && (
-                    <div style={{
-                      fontSize: 12,
-                      color: '#93c5fd',
-                      lineHeight: 1.5,
-                      background: 'rgba(30, 58, 138, 0.2)',
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      borderLeft: '3px solid #3b82f6',
-                      marginBottom: 12
-                    }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, color: '#60a5fa', fontSize: 10, fontWeight: 800, textTransform: 'uppercase', marginBottom: 3 }}>
-                        <span>⚡ Groq Executive Brief</span>
-                      </div>
-                      {trend.executive_summary}
+                <div style={{ height: '1px', backgroundColor: 'var(--border)' }} />
+
+                {/* Card Body: Summary + Metrics */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', flex: 1 }}>
+                  {summaryText && (
+                    <div>
+                      <p
+                        style={{
+                          margin: 0,
+                          fontSize: '12px',
+                          color: 'var(--text-secondary)',
+                          lineHeight: 1.5,
+                          overflow: isSummaryExpanded ? 'visible' : 'hidden',
+                          textOverflow: isSummaryExpanded ? 'unset' : 'ellipsis',
+                          display: isSummaryExpanded ? 'block' : '-webkit-box',
+                          WebkitLineClamp: isSummaryExpanded ? 'unset' : 3,
+                          WebkitBoxOrient: 'vertical',
+                        }}
+                      >
+                        {summaryText}
+                      </p>
+                      {summaryText.length > 150 && (
+                        <button
+                          type="button"
+                          onClick={() => toggleSummary(trendId)}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            color: 'var(--accent)',
+                            fontSize: '11px',
+                            cursor: 'pointer',
+                            marginTop: '2px',
+                          }}
+                        >
+                          {isSummaryExpanded ? 'Show less' : 'Show more'}
+                        </button>
+                      )}
                     </div>
                   )}
 
-                  {/* Virality Progress Bar */}
-                  <div style={{ width: '100%', height: 4, background: 'rgba(255, 255, 255, 0.06)', borderRadius: 2, overflow: 'hidden', marginBottom: 14 }}>
-                    <div style={{
-                      width: `${trend.virality_score}%`,
-                      height: '100%',
-                      background: trend.virality_score >= 80 ? 'linear-gradient(90deg, #f97316, #ef4444)' : 'linear-gradient(90deg, #38bdf8, #10b981)',
-                      borderRadius: 2
-                    }} />
+                  {/* Velocity + Momentum metrics row */}
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '12px',
+                      fontSize: '11px',
+                      color: 'var(--text-secondary)',
+                      fontVariantNumeric: 'tabular-nums',
+                    }}
+                  >
+                    <span>
+                      Velocity: <strong style={{ color: 'var(--text-primary)' }}>+{velocity.toFixed(1)}/hr</strong>
+                    </span>
+                    <span>•</span>
+                    <span>
+                      Momentum: <strong style={{ color: 'var(--text-primary)' }}>{Number(momentumVal).toFixed(1)}×</strong>
+                    </span>
                   </div>
 
-                  {/* Velocity & Acceleration Telemetry */}
-                  <div style={{
-                    display: 'grid',
-                    gridTemplateColumns: 'repeat(3, 1fr)',
-                    gap: 8,
-                    background: 'rgba(15, 23, 42, 0.6)',
-                    padding: '10px 12px',
-                    borderRadius: 10,
-                    marginBottom: 14,
-                    border: '1px solid rgba(255, 255, 255, 0.04)'
-                  }}>
-                    <div>
-                      <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Velocity</div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: '#38bdf8', marginTop: 2 }}>
-                        ▲ +{trend.velocity_per_hour}/hr
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Momentum</div>
-                      <div style={{ fontSize: 13, fontWeight: 700, color: '#10b981', marginTop: 2 }}>
-                        {trend.acceleration_factor}x Accel
-                      </div>
-                    </div>
-                    <div>
-                      <div style={{ fontSize: 10, color: '#64748b', fontWeight: 700, textTransform: 'uppercase' }}>Sentiment</div>
-                      <div style={{ fontSize: 11, fontWeight: 700, color: trend.sentiment_score >= 0 ? '#34d399' : '#f87171', marginTop: 3 }}>
-                        {trend.sentiment_label ? trend.sentiment_label.split(' ')[0] : 'BALANCED'}
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Expandable Sub-Events Drawer */}
-                  {trend.sub_trends && trend.sub_trends.length > 1 && (
-                    <div style={{ marginBottom: 14 }}>
-                      <button
-                        onClick={() => toggleExpandMaster(trend.trend_id)}
+                  {/* Sources row */}
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: '11px', color: 'var(--text-muted)' }}>Sources:</span>
+                    {(t.platforms || ['x']).map((p) => (
+                      <span
+                        key={p}
                         style={{
-                          background: expandedMasterIds[trend.trend_id] ? 'rgba(59, 130, 246, 0.25)' : 'rgba(30, 41, 59, 0.7)',
-                          border: '1px solid rgba(59, 130, 246, 0.4)',
-                          color: '#38bdf8',
-                          padding: '7px 12px',
-                          borderRadius: 8,
-                          fontSize: 11,
-                          fontWeight: 700,
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                          gap: '4px',
+                          fontSize: '11px',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        {getPlatformIcon(p)}
+                        <span>{p.toUpperCase()}</span>
+                      </span>
+                    ))}
+                  </div>
+
+                  {/* Sub-events expander */}
+                  {subEvents.length > 0 && (
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => toggleSubEvents(trendId)}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          color: 'var(--text-secondary)',
+                          fontSize: '11px',
                           cursor: 'pointer',
                           display: 'flex',
                           alignItems: 'center',
-                          justifyContent: 'space-between',
-                          width: '100%',
-                          transition: 'all 0.2s'
+                          gap: '4px',
                         }}
                       >
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                          <span>⚡</span>
-                          <span>{trend.sub_trends.length} Sub-Events & Angles Nested</span>
-                        </span>
-                        <span style={{ fontSize: 10, color: '#94a3b8' }}>
-                          {expandedMasterIds[trend.trend_id] ? '▲ Hide Facets' : '▼ View Facets'}
-                        </span>
+                        <span>{subEvents.length} related observations</span>
+                        {isSubExpanded ? <FiChevronUp size={12} /> : <FiChevronDown size={12} />}
                       </button>
 
-                      {expandedMasterIds[trend.trend_id] && (
-                        <div style={{
-                          marginTop: 8,
-                          background: 'rgba(15, 23, 42, 0.85)',
-                          borderRadius: 8,
-                          padding: '10px',
-                          border: '1px solid rgba(255, 255, 255, 0.08)',
-                          display: 'flex',
-                          flexDirection: 'column',
-                          gap: 8,
-                          maxHeight: 240,
-                          overflowY: 'auto'
-                        }}>
-                          {trend.sub_trends.map((sub, sIdx) => (
-                            <div key={sub.sub_id || sIdx} style={{
-                              display: 'flex',
-                              alignItems: 'flex-start',
-                              justifyContent: 'space-between',
-                              gap: 8,
-                              fontSize: 11,
-                              borderBottom: sIdx < trend.sub_trends.length - 1 ? '1px solid rgba(255, 255, 255, 0.05)' : 'none',
-                              paddingBottom: 6
-                            }}>
-                              <div style={{ display: 'flex', alignItems: 'flex-start', gap: 6, flexWrap: 'wrap' }}>
-                                <span style={{ flexShrink: 0, marginTop: 1 }}>
-                                  {getPlatformIcon(sub.platform)}
-                                </span>
-                                <span style={{ color: '#e2e8f0', wordBreak: 'break-word', fontWeight: 500 }}>
-                                  {sub.title}
-                                </span>
-                              </div>
-                              {sub.url && (
-                                <a
-                                  href={sub.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  style={{ color: '#38bdf8', textDecoration: 'none', flexShrink: 0, padding: '2px 4px' }}
-                                  title="Open original post"
-                                >
-                                  <FiExternalLink size={12} />
-                                </a>
-                              )}
+                      {isSubExpanded && (
+                        <div
+                          style={{
+                            marginTop: '6px',
+                            padding: '8px 10px',
+                            backgroundColor: 'var(--bg-surface-2)',
+                            borderRadius: 'var(--radius-sm)',
+                            border: '1px solid var(--border)',
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: '4px',
+                          }}
+                        >
+                          {subEvents.map((title, sIdx) => (
+                            <div key={sIdx} style={{ fontSize: '11px', color: 'var(--text-primary)', lineHeight: 1.4 }}>
+                              • {title}
                             </div>
                           ))}
                         </div>
                       )}
                     </div>
                   )}
-
-                  {/* Sample Headlines / Intercepts (for singletons) */}
-                  {(!trend.sub_trends || trend.sub_trends.length <= 1) && trend.sample_titles && trend.sample_titles.length > 0 && (
-                    <div style={{ marginBottom: 14 }}>
-                      <div style={{ fontSize: 11, color: '#64748b', fontWeight: 700, textTransform: 'uppercase', marginBottom: 6 }}>
-                        Primary Intercept
-                      </div>
-                      <div style={{
-                        fontSize: 12,
-                        color: '#cbd5e1',
-                        lineHeight: 1.45,
-                        background: 'rgba(0, 0, 0, 0.25)',
-                        padding: '8px 10px',
-                        borderRadius: 8,
-                        borderLeft: '3px solid #38bdf8'
-                      }}>
-                        "{trend.sample_titles[0]}"
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Platforms Spread */}
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginBottom: 14 }}>
-                    <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>Active Channels:</span>
-                    {trend.platforms.map(p => (
-                      <span
-                        key={p}
-                        style={{
-                          fontSize: 11,
-                          fontWeight: 600,
-                          background: 'rgba(255, 255, 255, 0.05)',
-                          padding: '2px 8px',
-                          borderRadius: 6,
-                          border: '1px solid rgba(255, 255, 255, 0.08)'
-                        }}
-                      >
-                        {getPlatformIcon(p)}
-                      </span>
-                    ))}
-                  </div>
                 </div>
 
-                {/* Card Actions Footer */}
-                <div style={{
-                  paddingTop: 14,
-                  borderTop: '1px solid rgba(255, 255, 255, 0.06)',
-                  display: 'flex',
-                  justifyContent: 'space-between',
-                  alignItems: 'center',
-                  gap: 10
-                }}>
-                  <button
-                    onClick={() => setActiveModalTrend(trend)}
-                    style={{
-                      background: 'none',
-                      border: 'none',
-                      color: '#94a3b8',
-                      fontSize: 12,
-                      fontWeight: 600,
-                      cursor: 'pointer',
-                      display: 'flex',
-                      alignItems: 'center',
-                      gap: 5
+                {/* Card Footer: Action Buttons (§8.4) */}
+                <div
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    borderTop: '1px solid var(--border)',
+                    paddingTop: '10px',
+                    gap: '8px',
+                  }}
+                >
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      if (onSelectTopicForVault) {
+                        onSelectTopicForVault(t.topic_name);
+                      } else {
+                        window.location.href = `/investigate?query=${encodeURIComponent(t.topic_name)}`;
+                      }
                     }}
                   >
-                    <FiClock size={13} /> View Timeline
-                  </button>
+                    View timeline
+                  </Button>
 
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    {onSelectTopicForVault && (
-                      <button
-                        onClick={() => onSelectTopicForVault(trend.topic_name)}
-                        className="btn btn-secondary"
-                        style={{
-                          padding: '6px 12px',
-                          borderRadius: 8,
-                          fontSize: 11,
-                          fontWeight: 600,
-                          display: 'flex',
-                          alignItems: 'center',
-                          gap: 5
-                        }}
-                        title="Search this trend in Vault"
-                      >
-                        <FiSearch size={12} /> Vault
-                      </button>
-                    )}
-
-                    <button
-                      onClick={() => handleDeepScrape(trend)}
-                      disabled={scrapeState === 'running'}
-                      className="btn btn-primary"
-                      style={{
-                        padding: '6px 12px',
-                        borderRadius: 8,
-                        fontSize: 11,
-                        fontWeight: 700,
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 5,
-                        background: scrapeState === 'success' ? '#10b981' : undefined
-                      }}
-                      title="Deep scrape this trending entity with Osam"
-                    >
-                      {scrapeState === 'running' ? (
-                        <>
-                          <FiRefreshCw size={12} className="spin" /> Scraping...
-                        </>
-                      ) : scrapeState === 'success' ? (
-                        <>
-                          <FiCheckCircle size={12} /> Scraped
-                        </>
-                      ) : (
-                        <>
-                          <FiZap size={12} /> Deep Scrape (OSAM)
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={scrapeState === 'running'}
+                    onClick={() => handleDeepScrape(t)}
+                  >
+                    {scrapeState === 'running' ? 'Collecting...' : 'Deep scrape →'}
+                  </Button>
                 </div>
               </div>
             );
@@ -877,467 +617,55 @@ export default function RealTimeTrendRadar({ onSelectTopicForVault }) {
         </div>
       )}
 
-      {/* ── OSAM Deep Scrape Results Modal ────────────────────── */}
-      {activeScrapedResult && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setActiveScrapedResult(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.8)',
-            backdropFilter: 'blur(8px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: 20
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#0b1120',
-              border: '1px solid rgba(56, 189, 248, 0.4)',
-              borderRadius: 18,
-              width: '100%',
-              maxWidth: 780,
-              maxHeight: '88vh',
-              overflowY: 'auto',
-              padding: '26px 30px',
-              boxShadow: '0 25px 60px rgba(0, 0, 0, 0.75)',
-              display: 'flex',
-              flexDirection: 'column',
-              gap: 18
-            }}
-          >
-            {/* Modal Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', borderBottom: '1px solid rgba(255, 255, 255, 0.08)', paddingBottom: 16 }}>
-              <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                  <span style={{
-                    background: 'rgba(56, 189, 248, 0.15)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    borderRadius: 6,
-                    padding: '2px 8px',
-                    fontSize: 10,
-                    fontWeight: 800,
-                    letterSpacing: '0.05em',
-                    textTransform: 'uppercase'
-                  }}>
-                    ⚡ OSAM ScrapeFleet Live Intercept
-                  </span>
-                  <span style={{ fontSize: 11, color: '#94a3b8' }}>
-                    Platform: <strong style={{ color: '#38bdf8' }}>X (Twitter)</strong>
-                  </span>
-                </div>
-                <h2 style={{ margin: 0, fontSize: 22, fontWeight: 800, color: '#f8fafc', wordBreak: 'break-all' }}>
-                  {activeScrapedResult.data?.target || activeScrapedResult.trend?.suggested_scrape_target || activeScrapedResult.trend?.topic_name}
-                </h2>
-                <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 4 }}>
-                  Topic Cluster: <span style={{ color: '#cbd5e1' }}>{activeScrapedResult.trend?.topic_name}</span>
-                </div>
-              </div>
+      {/* Stream Config Modal */}
+      {showSourceModal && (
+        <IngestionSourcesModal onClose={() => setShowSourceModal(false)} />
+      )}
 
-              <button
-                onClick={() => setActiveScrapedResult(null)}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.08)',
-                  border: 'none',
-                  color: '#94a3b8',
-                  width: 32,
-                  height: 32,
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  fontSize: 16,
-                  display: 'flex',
-                  alignItems: 'center',
-                  justifyContent: 'center'
-                }}
-              >
-                ✕
-              </button>
+      {/* Deep Scrape Inspector Drawer */}
+      <Inspector
+        isOpen={Boolean(activeScrapedResult)}
+        onClose={() => setActiveScrapedResult(null)}
+        width="560px"
+        title="Deep Scrape Findings"
+        subtitle={activeScrapedResult?.trend?.topic_name}
+      >
+        {activeScrapedResult && (
+          <div style={{ padding: '16px', display: 'flex', flexDirection: 'column', gap: '14px' }}>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              <Chip type="type" label={activeScrapedResult.data?.platform || 'Multi-platform'} />
+              <Chip type="count" label={`${activeScrapedResult.data?.posts?.length || 0} posts indexed`} />
             </div>
 
-            {/* Ingestion Telemetry Strip */}
-            <div style={{
-              display: 'flex',
-              gap: 12,
-              flexWrap: 'wrap',
-              background: 'rgba(15, 23, 42, 0.7)',
-              padding: '12px 16px',
-              borderRadius: 12,
-              border: '1px solid rgba(255, 255, 255, 0.06)'
-            }}>
-              <div style={{ flex: '1 1 140px' }}>
-                <div style={{ fontSize: 10, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Posts Extracted</div>
-                <div style={{ fontSize: 18, fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-                  {activeScrapedResult.data?.posts?.length || activeScrapedResult.data?.posts_count || 0}
-                </div>
-              </div>
-              <div style={{ flex: '1 1 140px' }}>
-                <div style={{ fontSize: 10, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Vault Ingestion</div>
-                <div style={{ fontSize: 14, fontWeight: 700, color: '#38bdf8', marginTop: 4, display: 'flex', alignItems: 'center', gap: 5 }}>
-                  <FiCheckCircle size={14} color="#10b981" /> Stored to Vault
-                </div>
-              </div>
-              <div style={{ flex: '1 1 140px' }}>
-                <div style={{ fontSize: 10, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Extraction Mode</div>
-                <div style={{ fontSize: 13, fontWeight: 600, color: '#e2e8f0', marginTop: 4 }}>
-                  {activeScrapedResult.data?.is_hashtag ? 'Hashtag Search Stream' : ((activeScrapedResult.data?.target || '').startsWith('@') ? 'Account Profile Timeline' : 'Keyword Search Stream')}
-                </div>
-              </div>
-            </div>
-
-            {/* Scraped Posts List */}
             {activeScrapedResult.data?.posts && activeScrapedResult.data.posts.length > 0 ? (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-                <div style={{ fontSize: 12, fontWeight: 700, color: '#cbd5e1', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-                  Intercepted Tweets & Discussion Stream ({activeScrapedResult.data.posts.length})
-                </div>
-
-                {activeScrapedResult.data.posts.map((post, pIdx) => (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                {activeScrapedResult.data.posts.map((p, idx) => (
                   <div
-                    key={pIdx}
+                    key={idx}
                     style={{
-                      background: 'rgba(23, 30, 46, 0.85)',
-                      border: '1px solid rgba(255, 255, 255, 0.08)',
-                      borderRadius: 12,
-                      padding: '16px 18px',
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10
+                      backgroundColor: 'var(--bg-surface-2)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '10px 12px',
                     }}
                   >
-                    {/* Post Header */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                        <div style={{
-                          width: 28,
-                          height: 28,
-                          borderRadius: '50%',
-                          background: 'rgba(56, 189, 248, 0.2)',
-                          display: 'flex',
-                          alignItems: 'center',
-                          justifyContent: 'center',
-                          color: '#38bdf8',
-                          fontSize: 12,
-                          fontWeight: 700
-                        }}>
-                          <FiUser size={14} />
-                        </div>
-                        <div>
-                          <div style={{ fontSize: 13, fontWeight: 700, color: '#f8fafc' }}>
-                            {post.author_name || post.author}
-                          </div>
-                          <div style={{ fontSize: 11, color: '#64748b' }}>
-                            {post.author}
-                          </div>
-                        </div>
-                      </div>
-
-                      {post.posted_at && (
-                        <span style={{ fontSize: 11, color: '#64748b' }}>
-                          {new Date(post.posted_at).toLocaleString()}
-                        </span>
-                      )}
+                    <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '4px' }}>
+                      @{p.author_handle || 'anonymous'}
                     </div>
-
-                    {/* Post Text */}
-                    <div style={{
-                      fontSize: 13,
-                      lineHeight: 1.5,
-                      color: '#e2e8f0',
-                      background: 'rgba(0, 0, 0, 0.25)',
-                      padding: '10px 12px',
-                      borderRadius: 8,
-                      borderLeft: '3px solid #38bdf8',
-                      whiteSpace: 'pre-wrap',
-                      wordBreak: 'break-word'
-                    }}>
-                      {post.content || post.snippet || "No text content captured."}
-                    </div>
-
-                    {/* Post Footer & Metrics */}
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingTop: 6 }}>
-                      <div style={{ display: 'flex', gap: 14, fontSize: 12, color: '#94a3b8' }}>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <FiHeart size={12} style={{ color: '#f43f5e' }} /> {post.metrics?.likes ?? 0}
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <FiRepeat size={12} style={{ color: '#10b981' }} /> {post.metrics?.shares ?? 0}
-                        </span>
-                        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                          <FiMessageSquare size={12} style={{ color: '#60a5fa' }} /> {post.metrics?.comments ?? 0}
-                        </span>
-                        {post.metrics?.views > 0 && (
-                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
-                            <FiEye size={12} style={{ color: '#a855f7' }} /> {post.metrics?.views}
-                          </span>
-                        )}
-                      </div>
-
-                      {post.url && (
-                        <a
-                          href={post.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          style={{
-                            color: '#38bdf8',
-                            fontSize: 12,
-                            fontWeight: 600,
-                            textDecoration: 'none',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: 4
-                          }}
-                        >
-                          View on X <FiExternalLink size={12} />
-                        </a>
-                      )}
-                    </div>
+                    <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-secondary)', lineHeight: 1.4 }}>
+                      {p.content_text || p.title}
+                    </p>
                   </div>
                 ))}
               </div>
             ) : (
-              /* If 0 posts returned from Osam */
-              <div style={{
-                background: 'rgba(245, 158, 11, 0.08)',
-                border: '1px solid rgba(245, 158, 11, 0.3)',
-                borderRadius: 12,
-                padding: '20px 22px',
-                color: '#fde68a'
-              }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 15, fontWeight: 700, marginBottom: 8, color: '#fbbf24' }}>
-                  <FiAlertTriangle size={18} /> OSAM Discovery Finished
-                </div>
-                <p style={{ margin: 0, fontSize: 13, lineHeight: 1.5, color: '#fcd34d' }}>
-                  Osam completed query execution for <strong>{activeScrapedResult.data?.target || activeScrapedResult.trend?.topic_name}</strong>.
-                  X live search returned 0 fresh posts or rate limited this specific query.
-                </p>
-
-                {activeScrapedResult.trend?.sample_titles && activeScrapedResult.trend.sample_titles.length > 0 && (
-                  <div style={{ marginTop: 14 }}>
-                    <div style={{ fontSize: 12, fontWeight: 700, color: '#cbd5e1', marginBottom: 6 }}>
-                      Captured Signal Ingestion Titles:
-                    </div>
-                    <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12, color: '#94a3b8', lineHeight: 1.5 }}>
-                      {activeScrapedResult.trend.sample_titles.map((title, sIdx) => (
-                        <li key={sIdx} style={{ marginBottom: 4 }}>"{title}"</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-
-                <div style={{ marginTop: 16 }}>
-                  <a
-                    href={`https://x.com/search?q=${encodeURIComponent(activeScrapedResult.data?.target || activeScrapedResult.trend?.topic_name)}`}
-                    target="_blank"
-                    rel="noreferrer"
-                    style={{
-                      display: 'inline-flex',
-                      alignItems: 'center',
-                      gap: 6,
-                      background: 'rgba(56, 189, 248, 0.2)',
-                      color: '#38bdf8',
-                      padding: '6px 14px',
-                      borderRadius: 8,
-                      fontSize: 12,
-                      fontWeight: 600,
-                      textDecoration: 'none',
-                      border: '1px solid rgba(56, 189, 248, 0.4)'
-                    }}
-                  >
-                    Open X Search in Browser <FiExternalLink size={12} />
-                  </a>
-                </div>
-              </div>
-            )}
-
-            {/* Modal Actions Footer */}
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, paddingTop: 12, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-              {onSelectTopicForVault && (
-                <button
-                  onClick={() => {
-                    onSelectTopicForVault(activeScrapedResult.trend?.topic_name);
-                    setActiveScrapedResult(null);
-                  }}
-                  className="btn btn-secondary"
-                  style={{
-                    padding: '8px 16px',
-                    borderRadius: 8,
-                    fontSize: 12,
-                    fontWeight: 600,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6
-                  }}
-                >
-                  <FiSearch size={13} /> Search in Vault
-                </button>
-              )}
-              <button
-                onClick={() => setActiveScrapedResult(null)}
-                className="btn btn-primary"
-                style={{
-                  padding: '8px 18px',
-                  borderRadius: 8,
-                  fontSize: 12,
-                  fontWeight: 700
-                }}
-              >
-                Done
-              </button>
-            </div>
-
-          </div>
-        </div>
-      )}
-
-      {activeModalTrend && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setActiveModalTrend(null)}
-          style={{
-            position: 'fixed',
-            inset: 0,
-            background: 'rgba(0, 0, 0, 0.75)',
-            backdropFilter: 'blur(6px)',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            zIndex: 99999,
-            padding: 20
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#0f172a',
-              border: '1px solid rgba(59, 130, 246, 0.3)',
-              borderRadius: 16,
-              width: '100%',
-              maxWidth: 620,
-              maxHeight: '85vh',
-              overflowY: 'auto',
-              padding: '24px 28px',
-              boxShadow: '0 20px 50px rgba(0, 0, 0, 0.6)'
-            }}
-          >
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16 }}>
-              <div>
-                <span style={{ fontSize: 11, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
-                  {activeModalTrend.category} • Chronological Evolution
-                </span>
-                <h2 style={{ margin: '4px 0 0', fontSize: 22, fontWeight: 800, color: '#f8fafc' }}>
-                  {activeModalTrend.topic_name}
-                </h2>
-              </div>
-              <button
-                onClick={() => setActiveModalTrend(null)}
-                style={{
-                  background: 'rgba(255, 255, 255, 0.06)',
-                  border: 'none',
-                  color: '#94a3b8',
-                  width: 30,
-                  height: 30,
-                  borderRadius: 8,
-                  cursor: 'pointer',
-                  fontSize: 16
-                }}
-              >
-                ✕
-              </button>
-            </div>
-
-            {/* Trajectory description */}
-            <div style={{
-              background: 'rgba(59, 130, 246, 0.1)',
-              border: '1px solid rgba(59, 130, 246, 0.25)',
-              borderRadius: 10,
-              padding: '12px 14px',
-              fontSize: 13,
-              color: '#93c5fd',
-              marginBottom: 20,
-              lineHeight: 1.5
-            }}>
-              <strong>Predicted Trajectory:</strong> {activeModalTrend.trajectory_description}
-            </div>
-
-            {/* Chronological Milestones Stream */}
-            <h4 style={{ margin: '0 0 14px', fontSize: 13, fontWeight: 700, color: '#e2e8f0', textTransform: 'uppercase' }}>
-              Chronological Propagation Stream
-            </h4>
-
-            <div style={{ position: 'relative', paddingLeft: 24, borderLeft: '2px solid rgba(59, 130, 246, 0.3)', marginLeft: 8 }}>
-              {activeModalTrend.chronological_milestones.map((m, mIdx) => (
-                <div key={mIdx} style={{ position: 'relative', marginBottom: 20 }}>
-                  <div style={{
-                    position: 'absolute',
-                    left: -31,
-                    top: 2,
-                    width: 12,
-                    height: 12,
-                    borderRadius: '50%',
-                    background: mIdx === 0 ? '#10b981' : (mIdx === 1 ? '#38bdf8' : '#f97316'),
-                    boxShadow: '0 0 8px currentColor'
-                  }} />
-
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
-                    <span style={{ fontSize: 12, fontWeight: 800, color: '#f8fafc' }}>
-                      {m.phase}
-                    </span>
-                    <span style={{ fontSize: 11, color: '#64748b' }}>
-                      • {m.time_ago}
-                    </span>
-                  </div>
-                  <div style={{ fontSize: 13, color: '#cbd5e1', lineHeight: 1.45 }}>
-                    {m.description}
-                  </div>
-                </div>
-              ))}
-            </div>
-
-            {/* Primary URLs / Direct Sources */}
-            {activeModalTrend.primary_urls && activeModalTrend.primary_urls.length > 0 && (
-              <div style={{ marginTop: 24, paddingTop: 16, borderTop: '1px solid rgba(255, 255, 255, 0.08)' }}>
-                <h4 style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
-                  Primary Source Links
-                </h4>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {activeModalTrend.primary_urls.map((u, uIdx) => (
-                    <a
-                      key={uIdx}
-                      href={u}
-                      target="_blank"
-                      rel="noreferrer"
-                      style={{
-                        fontSize: 12,
-                        color: '#38bdf8',
-                        textDecoration: 'none',
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 6,
-                        wordBreak: 'break-all'
-                      }}
-                    >
-                      <FiExternalLink size={12} /> {u}
-                    </a>
-                  ))}
-                </div>
-              </div>
+              <p style={{ fontSize: '12px', color: 'var(--text-secondary)' }}>
+                {activeScrapedResult.data?.error || 'No posts returned from deep scrape.'}
+              </p>
             )}
           </div>
-        </div>
-      )}
-
-      {/* ── Dynamic Ingestion Fleet Configuration Modal ──────── */}
-      <IngestionSourcesModal
-        isOpen={showSourceModal}
-        onClose={() => setShowSourceModal(false)}
-        onSweepTriggered={fetchTrends}
-      />
+        )}
+      </Inspector>
     </div>
   );
 }

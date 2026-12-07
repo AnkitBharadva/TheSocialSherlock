@@ -73,6 +73,7 @@ async def chat(
         sources=result["sources"],
     )
     db.add(assistant_msg)
+    await db.commit()
 
     return ChatResponse(
         response=result["response"],

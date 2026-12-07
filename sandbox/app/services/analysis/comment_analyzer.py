@@ -51,8 +51,25 @@ BOT_HANDLE_REGEX = re.compile(r"^[a-zA-Z]+[_-]?\d{4,}$")
 class CommentIntelligenceAnalyzer:
     """Analyzes sentiment, toxicity, bot coordination signals, and nuanced emotions."""
 
-    def analyze_comment(self, text: str, author_handle: str = "") -> Dict[str, Any]:
-        """Analyze a single comment with multi-dimensional emotion scoring and bot detection."""
+    def analyze_comment(
+        self,
+        text: str,
+        author_handle: str = "",
+        use_tiered_engine: bool = False,
+        is_parent_post: bool = False,
+    ) -> Dict[str, Any]:
+        """
+        Analyze a single comment with multi-dimensional emotion scoring and bot detection.
+        When use_tiered_engine=True, cascades through Tier 1 -> Tier 2 (DeBERTa-v3) -> Tier 3 (LLM).
+        """
+        if use_tiered_engine:
+            try:
+                from app.services.analysis.tiered_sentiment_router import tiered_sentiment_router
+                return tiered_sentiment_router.route_single(text, author_handle, is_parent_post=is_parent_post)
+            except Exception as te:
+                # Fallback to Tier 1 directly
+                pass
+
         from app.services.analysis.emotion_engine import emotion_engine
 
         # Multi-dimensional emotion scoring
@@ -98,19 +115,25 @@ class CommentIntelligenceAnalyzer:
             "primary_emotion": primary_emotion,
         }
 
-    def analyze_comment_corpus(self, comments: List[Dict[str, Any]]) -> Dict[str, Any]:
+    def analyze_comment_corpus(
+        self,
+        comments: List[Dict[str, Any]],
+        use_tiered_engine: bool = True,
+    ) -> Dict[str, Any]:
         """
         Analyze an entire corpus of comments with Organic vs Astroturf sentiment de-biasing:
         - Raw arithmetic sentiment vs. Credibility-weighted organic sentiment
         - Astroturf Divergence Index and Astroturf Skew Type
         - Multi-dimensional emotion breakdown
         - Coordinated copypasta detection
+        - 3-Tier Multi-Dimensional Sentiment Cascade (Tier 1 Rule -> Tier 2 DeBERTa -> Tier 3 LLM)
         """
         if not comments:
             return {
                 "sentiment_distribution": {"positive": 0, "neutral": 100, "negative": 0},
                 "organic_sentiment_distribution": {"positive": 0, "neutral": 100, "negative": 0},
                 "emotion_distribution": {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 100},
+                "tier_distribution": {"tier_1_rule": 100, "tier_2_deberta": 0, "tier_3_llm": 0},
                 "average_sentiment": 0.0,
                 "raw_sentiment": 0.0,
                 "organic_sentiment": 0.0,
@@ -128,14 +151,32 @@ class CommentIntelligenceAnalyzer:
         bot_count = 0
         text_hashes: Dict[str, List[str]] = {}
         emotion_counts: Dict[str, int] = {"supportive": 0, "against": 0, "sarcasm": 0, "anxiety": 0, "excitement": 0, "neutral": 0}
+        tier_counts: Dict[str, int] = {"TIER_1_RULE": 0, "TIER_2_DEBERTA": 0, "TIER_3_LLM": 0}
         analyzed_items = []
 
+        # Run high-throughput batched 3-tier analysis if enabled
+        batch_analyses = None
+        if use_tiered_engine and len(comments) > 0:
+            try:
+                from app.services.analysis.tiered_sentiment_router import tiered_sentiment_router
+                batch_analyses = tiered_sentiment_router.route_batch(comments)
+            except Exception:
+                batch_analyses = None
+
         # First pass: analyze individual items and collect copypasta hashes
-        for c in comments:
+        for idx, c in enumerate(comments):
             text = c.get("comment_text", "")
             author = c.get("author_handle", "")
 
-            analysis = self.analyze_comment(text, author)
+            if batch_analyses and idx < len(batch_analyses) and batch_analyses[idx] is not None:
+                analysis = batch_analyses[idx]
+            else:
+                analysis = self.analyze_comment(text, author)
+
+            prov = analysis.get("tier_provenance", "TIER_1_RULE")
+            tier_counts[prov] = tier_counts.get(prov, 0) + 1
+            c["tier_provenance"] = prov
+
             s = c.get("sentiment_score") if c.get("sentiment_score") is not None else analysis["sentiment_score"]
             is_bot = c.get("is_bot_suspected") if c.get("is_bot_suspected") is not None else analysis["is_bot_suspected"]
             c["sentiment_score"] = s
@@ -233,6 +274,9 @@ class CommentIntelligenceAnalyzer:
             },
             "emotion_distribution": {
                 k: round((v / n) * 100, 1) for k, v in emotion_counts.items()
+            },
+            "tier_distribution": {
+                k.lower(): round((v / n) * 100, 1) for k, v in tier_counts.items()
             },
             "average_sentiment": organic_sentiment,  # Preferred baseline for intelligence reports
             "raw_sentiment": raw_sentiment,

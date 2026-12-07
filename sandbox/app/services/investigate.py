@@ -12,13 +12,15 @@ import uuid
 from datetime import datetime, timezone
 from typing import Optional, List, Dict, Any
 
-from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
+from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
 from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.db.models_vault import Investigation
 from app.services.cache_manager import cache_manager, normalize_query
+from app.admin.auth import get_current_user
+from app.db.schemas import User
 from sqlalchemy import select, or_, update
 
 logger = logging.getLogger("trinetra.investigate")
@@ -976,6 +978,7 @@ async def refresh_investigation(
     investigation_id: str,
     background_tasks: BackgroundTasks,
     request: Optional[RefreshInvestigationRequest] = None,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ):
     """Force re-scrape an existing investigation, bypassing cache."""
@@ -1040,35 +1043,43 @@ async def investigate_ws(websocket: WebSocket, investigation_id: str):
     from app.db.database import AsyncSessionLocal
     last_status = None
 
+    iterations = 0
+    max_iterations = 450  # 15-minute watchdog to prevent orphaned polling tasks
     try:
-        while True:
+        while iterations < max_iterations:
+            iterations += 1
             async with AsyncSessionLocal() as session:
-                stmt = select(Investigation).where(Investigation.id == inv_uuid)
-                result = await session.execute(stmt)
-                inv = result.scalar_one_or_none()
+                # Optimized single-column status lookup instead of full ORM entity hydration
+                status_stmt = select(Investigation.status).where(Investigation.id == inv_uuid)
+                status_res = await session.execute(status_stmt)
+                current_status = status_res.scalar_one_or_none()
 
-                if not inv:
+                if current_status is None:
                     await websocket.send_json({"error": "Investigation not found"})
                     break
 
-                if inv.status != last_status:
-                    last_status = inv.status
+                if current_status != last_status:
+                    last_status = current_status
                     await websocket.send_json({
-                        "investigation_id": str(inv.id),
-                        "status": inv.status,
+                        "investigation_id": str(inv_uuid),
+                        "status": current_status,
                         "updated_at": datetime.now(timezone.utc).isoformat(),
                     })
 
-                if inv.status in ("COMPLETED", "FAILED"):
-                    if inv.status == "COMPLETED":
-                        dossier = await cache_manager._build_dossier(session, inv)
-                        await websocket.send_json({
-                            "type": "DOSSIER_READY",
-                            "dossier": dossier,
-                        })
+                if current_status in ("COMPLETED", "FAILED"):
+                    if current_status == "COMPLETED":
+                        inv_full = (await session.execute(
+                            select(Investigation).where(Investigation.id == inv_uuid)
+                        )).scalar_one_or_none()
+                        if inv_full:
+                            dossier = await cache_manager._build_dossier(session, inv_full)
+                            await websocket.send_json({
+                                "type": "DOSSIER_READY",
+                                "dossier": dossier,
+                            })
                     break
 
-            await asyncio.sleep(1.0)
+            await asyncio.sleep(2.0)
     except WebSocketDisconnect:
         pass
     except Exception as exc:
@@ -1128,6 +1139,7 @@ async def get_vault_summary(db: AsyncSession = Depends(get_db)):
 @router.post("/osam-deep-scrape")
 async def trigger_osam_deep_scrape(
     req: OsamDeepScrapeRequest,
+    current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
     """
@@ -1163,8 +1175,8 @@ async def get_vault_records(
     platform: Optional[str] = None,
     search: Optional[str] = None,
     post_id: Optional[str] = None,
-    page: int = 1,
-    page_size: int = 25,
+    page: int = Query(1, ge=1),
+    page_size: int = Query(25, ge=1, le=100),
     db: AsyncSession = Depends(get_db),
 ):
     """

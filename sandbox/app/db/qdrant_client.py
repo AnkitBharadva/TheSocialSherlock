@@ -89,18 +89,61 @@ class QdrantManager:
         norm = math.sqrt(sum(x * x for x in vec)) or 1.0
         return [x / norm for x in vec]
 
-    def chunk_text(self, text: str) -> list[str]:
-        """Split text into overlapping chunks for embedding."""
-        words = text.split()
-        chunks = []
-        step = config.VECTOR_CHUNK_SIZE - config.VECTOR_CHUNK_OVERLAP
+    def chunk_text(self, text: str, metadata: Optional[dict] = None) -> list[str]:
+        """
+        Split text into overlapping, sentence-respecting chunks for embedding.
+        Optionally prepends context metadata header for enriched grounding.
+        """
+        if not text:
+            return []
 
-        for i in range(0, len(words), step):
-            chunk = " ".join(words[i:i + config.VECTOR_CHUNK_SIZE])
-            if chunk.strip():
-                chunks.append(chunk)
+        # Optional provenance header for grounding
+        header = ""
+        if metadata:
+            parts = []
+            if metadata.get("platform"):
+                parts.append(f"SOURCE: {str(metadata['platform']).upper()}")
+            if metadata.get("author") or metadata.get("author_handle"):
+                parts.append(f"AUTHOR: @{metadata.get('author') or metadata.get('author_handle')}")
+            if metadata.get("title"):
+                parts.append(f"TITLE: {str(metadata['title'])[:60]}")
+            if metadata.get("published_at"):
+                parts.append(f"DATE: {str(metadata['published_at'])[:10]}")
+            if parts:
+                header = f"[{' | '.join(parts)}]\n"
 
-        return chunks if chunks else [text[:2000]]  # Fallback: first 2000 chars
+        # Split on sentence boundaries and paragraphs where possible
+        paragraphs = [p.strip() for p in text.replace("\r\n", "\n").split("\n\n") if p.strip()]
+        if not paragraphs:
+            paragraphs = [text.strip()]
+
+        raw_chunks = []
+        current_words = []
+        target_size = config.VECTOR_CHUNK_SIZE
+        overlap = config.VECTOR_CHUNK_OVERLAP
+
+        for para in paragraphs:
+            para_words = para.split()
+            if len(current_words) + len(para_words) <= target_size:
+                current_words.extend(para_words)
+            else:
+                if current_words:
+                    raw_chunks.append(" ".join(current_words))
+                    # Retain overlap words
+                    current_words = current_words[-overlap:] if len(current_words) > overlap else current_words
+                current_words.extend(para_words)
+
+        if current_words:
+            raw_chunks.append(" ".join(current_words))
+
+        # Attach context header to each chunk
+        final_chunks = []
+        for c in raw_chunks:
+            chunk_content = f"{header}{c}".strip() if header else c.strip()
+            if chunk_content:
+                final_chunks.append(chunk_content)
+
+        return final_chunks if final_chunks else [f"{header}{text[:2000]}".strip()]
 
     def upsert_document(
         self,
@@ -109,23 +152,26 @@ class QdrantManager:
         doc_id: Optional[str] = None,
     ) -> list[str]:
         """
-        Chunk text, embed, and upsert into Qdrant.
+        Chunk text with metadata context, embed, and upsert into Qdrant.
         Returns list of point IDs created.
         """
         self.ensure_collection()
-        chunks = self.chunk_text(text)
+        chunks = self.chunk_text(text, metadata=metadata)
         point_ids = []
 
+        # Deterministic UUIDv5 namespace for idempotent chunk points
+        QDRANT_NAMESPACE = uuid.UUID("a3b8e7c1-5d9f-4b2a-8c3e-1f0e2d4c6a8b")
+        actual_doc_id = doc_id or str(uuid.uuid4())
         points = []
         for i, chunk in enumerate(chunks):
-            point_id = str(uuid.uuid4())
+            point_id = str(uuid.uuid5(QDRANT_NAMESPACE, f"{actual_doc_id}_{i}"))
             vector = self.embed_text(chunk)
             payload = {
                 **metadata,
                 "chunk_index": i,
                 "chunk_text": chunk,
                 "total_chunks": len(chunks),
-                "doc_id": doc_id or str(uuid.uuid4()),
+                "doc_id": actual_doc_id,
             }
             points.append(PointStruct(
                 id=point_id,
@@ -149,10 +195,11 @@ class QdrantManager:
         query: str,
         limit: int = 10,
         platform_filter: Optional[str] = None,
-        score_threshold: float = 0.3,
+        score_threshold: float = 0.0,
     ) -> list[dict]:
         """
         Semantic search: embed query, find nearest neighbors.
+        Applies exact entity/keyword relevance boosting to support OSINT token fidelity.
         Returns list of {score, payload} dicts.
         """
         self.ensure_collection()
@@ -169,22 +216,42 @@ class QdrantManager:
                 ]
             )
 
-        # qdrant-client >= 1.11 uses query_points instead of search
+        # Retrieve a broader candidate pool for exact token boosting & downstream reranking
+        fetch_limit = min(limit * 2, 60)
         results = self.client.query_points(
             collection_name=self.collection_name,
             query=query_vector,
-            limit=limit,
+            limit=fetch_limit,
             query_filter=search_filter,
             score_threshold=score_threshold,
         )
 
-        return [
-            {
-                "score": hit.score,
-                "payload": hit.payload,
-            }
-            for hit in getattr(results, "points", [])
-        ]
+        # Extract high-value keyword terms (handles, words >= 4 chars)
+        q_lower = query.lower()
+        key_tokens = [w.strip() for w in q_lower.split() if len(w.strip()) >= 3 and not w.strip() in {"the", "and", "for", "with", "from", "about", "that", "this"}]
+
+        scored_candidates = []
+        for hit in getattr(results, "points", []):
+            base_score = float(hit.score)
+            payload = hit.payload or {}
+            chunk_content = (payload.get("chunk_text") or payload.get("title") or "").lower()
+
+            # Exact keyword boost (up to +0.15 for exact matches)
+            boost = 0.0
+            if key_tokens and chunk_content:
+                matched_tokens = sum(1 for token in key_tokens if token in chunk_content)
+                boost = min(0.15, (matched_tokens / len(key_tokens)) * 0.15)
+
+            final_score = min(1.0, base_score + boost)
+            scored_candidates.append({
+                "score": final_score,
+                "vector_score": base_score,
+                "payload": payload,
+            })
+
+        # Re-sort by boosted score and slice to requested limit
+        scored_candidates.sort(key=lambda x: x["score"], reverse=True)
+        return scored_candidates[:limit]
 
     def get_collection_info(self) -> dict:
         """Get collection statistics."""

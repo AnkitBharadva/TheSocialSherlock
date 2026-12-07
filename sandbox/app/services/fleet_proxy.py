@@ -4,6 +4,7 @@ Forwards all /api/fleet/* HTTP requests and /ws/fleet/* WebSocket
 connections to the Osam GUI server running at OSAM_FLEET_URL.
 """
 import os
+import json
 import asyncio
 import logging
 import httpx

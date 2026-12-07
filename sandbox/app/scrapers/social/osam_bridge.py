@@ -384,10 +384,18 @@ class OsamBridge:
                 )
                 existing_post = (await session.execute(stmt)).scalar_one_or_none()
 
-                # Emotion analysis for post
-                from app.services.analysis.emotion_engine import emotion_engine
-                emo = emotion_engine.analyze_text(content_text or "")
-                p_sentiment = round(float(emo["emotion_scores"].get("supportive", 0.0) - emo["emotion_scores"].get("against", 0.0)), 2)
+                # Emotion & multi-dimensional sentiment analysis for post (Tier 2 DeBERTa prioritized)
+                from app.services.analysis.tiered_sentiment_router import tiered_sentiment_router
+                post_analysis = tiered_sentiment_router.route_single(
+                    content_text or "",
+                    author_handle=post_author,
+                    is_parent_post=True,
+                )
+                p_sentiment = post_analysis["sentiment_score"]
+                emo = {
+                    "emotion_scores": post_analysis["emotion_scores"],
+                    "primary_emotion": post_analysis["primary_emotion"],
+                }
 
                 if existing_post:
                     # Update metrics & media
@@ -432,17 +440,29 @@ class OsamBridge:
                 )
                 session.add(eng_history)
 
-                # Persist comments for this post
+                # Persist comments for this post using batched 3-tier routing
                 comments_raw = post_item.get("comments") or []
+                comments_payload = [
+                    {
+                        "comment_text": c.get("text") or c.get("comment_text") or "",
+                        "author_handle": c.get("username") or c.get("author_handle") or "anonymous",
+                    }
+                    for c in comments_raw
+                ]
+                comments_analyses = tiered_sentiment_router.route_batch(comments_payload)
                 post_comments_list = []
-                for c in comments_raw:
+
+                for c, c_analysis in zip(comments_raw, comments_analyses):
                     c_user = c.get("username") or c.get("author_handle") or "anonymous"
                     c_text = c.get("text") or c.get("comment_text") or ""
                     c_date = _parse_iso_date(c.get("created_at") or c.get("posted_at"))
                     c_likes = c.get("like_count", 0)
 
-                    c_emo = emotion_engine.analyze_text(c_text)
-                    c_sentiment = round(float(c_emo["emotion_scores"].get("supportive", 0.0) - c_emo["emotion_scores"].get("against", 0.0)), 2)
+                    c_sentiment = c_analysis["sentiment_score"]
+                    c_emo_scores = c_analysis["emotion_scores"]
+                    c_primary = c_analysis["primary_emotion"]
+                    c_bot = c_analysis.get("is_bot_suspected", False)
+                    c_tox = c_analysis.get("toxicity_score", 0.0)
 
                     comm_row = PostComment(
                         post_id=post_row.id,
@@ -452,8 +472,10 @@ class OsamBridge:
                         scraped_at=datetime.now(timezone.utc),
                         comment_text=c_text,
                         sentiment_score=c_sentiment,
-                        emotion_scores=c_emo["emotion_scores"],
-                        primary_emotion=c_emo["primary_emotion"],
+                        toxicity_score=c_tox,
+                        is_bot_suspected=c_bot,
+                        emotion_scores=c_emo_scores,
+                        primary_emotion=c_primary,
                     )
                     session.add(comm_row)
                     saved_comments_count += 1
@@ -462,8 +484,10 @@ class OsamBridge:
                         "comment_text": c_text,
                         "commented_at": c_date.isoformat() if c_date else None,
                         "sentiment_score": c_sentiment,
-                        "emotion_scores": c_emo["emotion_scores"],
-                        "primary_emotion": c_emo["primary_emotion"],
+                        "emotion_scores": c_emo_scores,
+                        "primary_emotion": c_primary,
+                        "is_bot_suspected": c_bot,
+                        "tier_provenance": c_analysis.get("tier_provenance", "TIER_1_RULE"),
                     })
 
                 saved_posts.append({

@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 
 from app.db.database import get_db
+from app.admin.auth import require_role
+from app.db.schemas import UserRole
 from app.db.models_vault import Investigation, SocialPost, PostComment, DemographicProfile, NewsArticle
 from app.services.analysis.emotion_engine import emotion_engine
 from app.services.analysis.demographic_profiler import demographic_profiler
@@ -23,6 +25,7 @@ from app.services.analysis.network_topology import network_topology_engine
 from app.services.analysis.temporal_analyzer import temporal_analyzer
 from app.services.analysis.comment_analyzer import comment_analyzer
 from app.services.streaming_daemon import streaming_daemon
+import config
 
 logger = logging.getLogger("trinetra.analytics_routes")
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
@@ -190,6 +193,7 @@ async def get_emotions_timeline(
         "bucket_hours": bucket_hours,
         "total_datapoints": len(items),
         "timeline": timeline,
+        "tier_mode": getattr(config, "SENTIMENT_TIER_MODE", "HYBRID_3TIER"),
     }
 
 
@@ -230,7 +234,7 @@ async def get_daemon_status():
     return streaming_daemon.get_status()
 
 
-@router.post("/daemon/targets")
+@router.post("/daemon/targets", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def add_daemon_target(req: AddTargetRequest):
     """Register a new live tracking target with the streaming daemon."""
     streaming_daemon.add_target(req.platform, req.target, req.max_posts)

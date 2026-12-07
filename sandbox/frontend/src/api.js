@@ -98,43 +98,43 @@ export const api = {
     }
     return fetch(`${API_BASE}/investigate/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body,
     }).then(handleResponse);
   },
 
   getInvestigation: (id) =>
-    fetch(`${API_BASE}/investigate/${id}`).then(handleResponse),
+    fetch(`${API_BASE}/investigate/${id}`, { headers: getHeaders() }).then(handleResponse),
 
   refreshInvestigation: (id, payload = {}) =>
     fetch(`${API_BASE}/investigate/refresh/${id}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(payload),
     }).then(handleResponse),
 
   // PostgreSQL Intelligence Vault Explorer
   getVaultSummary: () =>
-    fetch(`${API_BASE}/investigate/vault/summary`).then(handleResponse),
+    fetch(`${API_BASE}/investigate/vault/summary`, { headers: getHeaders() }).then(handleResponse),
 
   getVaultRecords: (params = {}) => {
     const qs = new URLSearchParams(params).toString();
-    return fetch(`${API_BASE}/investigate/vault/records?${qs}`).then(handleResponse);
+    return fetch(`${API_BASE}/investigate/vault/records?${qs}`, { headers: getHeaders() }).then(handleResponse);
   },
 
   getPostFullDetails: (postId) =>
-    fetch(`${API_BASE}/investigate/post/${encodeURIComponent(postId)}`).then(handleResponse),
+    fetch(`${API_BASE}/investigate/post/${encodeURIComponent(postId)}`, { headers: getHeaders() }).then(handleResponse),
 
   getPostComments: (postId, params = {}) => {
     const qs = new URLSearchParams({ post_id: postId, ...params }).toString();
-    return fetch(`${API_BASE}/investigate/vault/records?table=comments&${qs}`).then(handleResponse);
+    return fetch(`${API_BASE}/investigate/vault/records?table=comments&${qs}`, { headers: getHeaders() }).then(handleResponse);
   },
 
   // Osam Deep Scraping Bridge
   osamDeepScrape: (data) =>
     fetch(`${API_BASE}/investigate/osam-deep-scrape`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getHeaders(),
       body: JSON.stringify(data),
     }).then(handleResponse),
 
@@ -289,10 +289,10 @@ export const api = {
 
   // ─── Configuration Management ──────────────────────────────────────────────
   getConfig: () =>
-    fetch(`${API_BASE}/config/all`).then(handleResponse),
+    fetch(`${API_BASE}/config/all`, { headers: getHeaders() }).then(handleResponse),
 
   getConfigSection: (section) =>
-    fetch(`${API_BASE}/config/${section}`).then(handleResponse),
+    fetch(`${API_BASE}/config/${section}`, { headers: getHeaders() }).then(handleResponse),
 
   updateConfig: (section, values) =>
     fetch(`${API_BASE}/config/${section}`, { method: 'PATCH', headers: getHeaders(), body: JSON.stringify({ values }) }).then(handleResponse),
@@ -307,7 +307,7 @@ export const api = {
     fetch(`${API_BASE}/config/test-connection/${service}`, { method: 'POST', headers: getHeaders() }).then(handleResponse),
 
   getSystemInfo: () =>
-    fetch(`${API_BASE}/config/system-info`).then(handleResponse),
+    fetch(`${API_BASE}/config/system-info`, { headers: getHeaders() }).then(handleResponse),
 };
 
 export function saveAuth(data) {

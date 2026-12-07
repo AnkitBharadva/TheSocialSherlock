@@ -68,6 +68,7 @@ class TrendStore:
         """Restore previous state from JSON backup on disk if available."""
         if os.path.exists(_FALLBACK_FILE):
             try:
+                cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
                 with open(_FALLBACK_FILE, "r", encoding="utf-8") as f:
                     data = json.load(f)
                     for c_id, c in data.get("clusters", {}).items():
@@ -76,10 +77,17 @@ class TrendStore:
                             c["first_detected_at"] = datetime.fromisoformat(c["first_detected_at"])
                         if c.get("latest_activity_at"):
                             c["latest_activity_at"] = datetime.fromisoformat(c["latest_activity_at"])
-                        self._mem_clusters[c_id] = c
+                        l_ts = c.get("latest_activity_at")
+                        if l_ts:
+                            if l_ts.tzinfo is None:
+                                l_ts = l_ts.replace(tzinfo=timezone.utc)
+                            if l_ts >= cutoff:
+                                self._mem_clusters[c_id] = c
+                        else:
+                            self._mem_clusters[c_id] = c
                     self._mem_mentions = data.get("mentions", [])
                     self._mem_hourly = data.get("hourly", {})
-                logger.info("[TrendStore] Restored %d clusters from disk backup.", len(self._mem_clusters))
+                logger.info("[TrendStore] Restored %d fresh active clusters from disk backup.", len(self._mem_clusters))
             except Exception as e:
                 logger.debug("[TrendStore] Could not load disk backup: %s", e)
 
@@ -385,8 +393,9 @@ class TrendStore:
 
         return self._mem_hourly.get(trend_id, [])
 
-    async def get_all_active_centroids(self, min_weight: float = 0.3) -> List[Dict[str, Any]]:
-        """Load all active cluster centroids for online streaming assignment."""
+    async def get_all_active_centroids(self, min_weight: float = 0.3, max_age_hours: int = 24) -> List[Dict[str, Any]]:
+        """Load all active cluster centroids for online streaming assignment within recent time window."""
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
         pool = await self.get_pool()
         if pool:
             try:
@@ -396,8 +405,9 @@ class TrendStore:
                            first_detected_at, latest_activity_at, platforms, trajectory, virality_score
                     FROM trend_topics
                     WHERE decayed_weight >= $1
+                      AND latest_activity_at >= $2
                     ORDER BY decayed_weight DESC;
-                    """, min_weight)
+                    """, min_weight, cutoff)
 
                     result = []
                     for r in rows:
@@ -418,8 +428,20 @@ class TrendStore:
                 pass
 
         # In-memory fallback
-        return [
-            {
+        valid_clusters = []
+        for c in self._mem_clusters.values():
+            if c.get("decayed_weight", 1.0) < min_weight:
+                continue
+            l_ts = c.get("latest_activity_at")
+            if l_ts:
+                if isinstance(l_ts, str):
+                    try:
+                        l_ts = datetime.fromisoformat(l_ts)
+                    except Exception:
+                        pass
+                if isinstance(l_ts, datetime) and (l_ts.tzinfo is None or l_ts < cutoff):
+                    continue
+            valid_clusters.append({
                 "id": c["id"],
                 "canonical_name": c["canonical_name"],
                 "centroid_vector": c["centroid_vector"],
@@ -430,13 +452,12 @@ class TrendStore:
                 "platforms": c.get("platforms", []),
                 "trajectory": c.get("trajectory", "EMERGING"),
                 "virality_score": c.get("virality_score", 50),
-            }
-            for c in self._mem_clusters.values()
-            if c.get("decayed_weight", 1.0) >= min_weight
-        ]
+            })
+        return valid_clusters
 
-    async def get_active_trends(self, limit: int = 60) -> List[Dict[str, Any]]:
-        """Fetch ranked active trends for the API and frontend dashboard."""
+    async def get_active_trends(self, limit: int = 60, max_age_hours: int = 24) -> List[Dict[str, Any]]:
+        """Fetch ranked active trends for the API and frontend dashboard within active time horizon."""
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=max_age_hours)
         pool = await self.get_pool()
         if pool:
             try:
@@ -449,9 +470,10 @@ class TrendStore:
                            suggested_target, extra_metadata
                     FROM trend_topics
                     WHERE decayed_weight >= 0.3
-                    ORDER BY virality_score DESC, latest_activity_at DESC
+                      AND latest_activity_at >= $2
+                    ORDER BY (virality_score * (CASE WHEN velocity_per_hour > 0 THEN 1.0 ELSE 0.35 END)) DESC, latest_activity_at DESC
                     LIMIT $1;
-                    """, limit)
+                    """, limit, cutoff)
 
                     trends = []
                     for r in rows:
@@ -492,12 +514,21 @@ class TrendStore:
 
         # In-memory fallback
         trends = []
-        for c in sorted(self._mem_clusters.values(), key=lambda x: x.get("virality_score", 0), reverse=True)[:limit]:
+        for c in sorted(self._mem_clusters.values(), key=lambda x: x.get("virality_score", 0), reverse=True):
+            l_ts = c.get("latest_activity_at")
+            if l_ts:
+                if isinstance(l_ts, str):
+                    try:
+                        l_ts = datetime.fromisoformat(l_ts)
+                    except Exception:
+                        pass
+                if isinstance(l_ts, datetime) and (l_ts.tzinfo is None or l_ts < cutoff):
+                    continue
+
             s = c.get("sentiment_score", 0.0)
             sentiment_label = "BULLISH / OPTIMISTIC" if s > 0.2 else ("CRITICAL / SKEPTICAL" if s < -0.2 else "BALANCED / INFORMATIVE")
             meta = c.get("extra_metadata", {})
             f_ts = c.get("first_detected_at")
-            l_ts = c.get("latest_activity_at")
             trends.append({
                 "trend_id": c["id"],
                 "topic_name": c["canonical_name"],
@@ -523,6 +554,8 @@ class TrendStore:
                 "is_india_relevant": meta.get("is_india_relevant", False),
                 "region": meta.get("region", "GLOBAL"),
             })
+            if len(trends) >= limit:
+                break
         return trends
 
     async def get_recent_mentions_for_trend(self, trend_id: str, limit: int = 30) -> List[Dict[str, Any]]:

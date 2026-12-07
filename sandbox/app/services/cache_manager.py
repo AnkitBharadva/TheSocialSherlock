@@ -49,14 +49,23 @@ def normalize_query(raw_query: str) -> str:
     """
     Normalize a user query into a canonical, cache-friendly form.
     Steps: lowercase → strip punctuation → remove stop words → sort tokens → join.
+    Gracefully falls back to raw alphanumeric tokens or raw lowercase if all tokens
+    are filtered as stop-words, preventing empty-string cache collisions.
 
     Example: "What is the ISRO Gaganyaan Mission Update?" → "gaganyaan isro mission"
     """
-    text = raw_query.lower().strip()
+    clean_raw = raw_query.lower().strip()
+    if not clean_raw:
+        return ""
     # Remove punctuation except hyphens and underscores (useful in handles)
-    text = re.sub(r"[^\w\s\-]", "", text)
-    # Tokenize and filter
-    tokens = [t for t in text.split() if t not in STOP_WORDS and len(t) > 1]
+    text = re.sub(r"[^\w\s\-]", "", clean_raw)
+    raw_tokens = [t for t in text.split() if t]
+    tokens = [t for t in raw_tokens if t not in STOP_WORDS and len(t) > 1]
+
+    # Fallback to raw tokens if all were filtered (e.g. acronyms or queries with stop words only)
+    if not tokens:
+        tokens = raw_tokens if raw_tokens else [clean_raw]
+
     # Sort for deterministic matching
     tokens.sort()
     return " ".join(tokens)
@@ -77,6 +86,8 @@ class InvestigationCacheManager:
         If engine == 'osam', only returns a cache hit if an Osam-completed investigation exists.
         """
         norm = normalize_query(raw_query)
+        if not norm:
+            return None
         cutoff = datetime.now(timezone.utc) - timedelta(hours=self.ttl_hours)
 
         stmt = (

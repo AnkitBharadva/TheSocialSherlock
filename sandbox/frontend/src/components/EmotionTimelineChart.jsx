@@ -117,11 +117,11 @@ export default function EmotionTimelineChart({
 }) {
   const [hoveredIndex, setHoveredIndex] = useState(null);
   const [activeEmotions, setActiveEmotions] = useState({
-    sarcasm: true,
-    anxiety: true,
-    excitement: true,
     supportive: true,
     against: true,
+    sarcasm: true,
+    anxiety: false,
+    excitement: false,
   });
 
   // Defensive timeline normalization
@@ -248,12 +248,10 @@ export default function EmotionTimelineChart({
   return (
     <div 
       style={{
-        background: 'rgba(17, 22, 29, 0.95)',
-        border: '1px solid #242c36',
-        borderRadius: '12px',
-        padding: '24px',
-        boxShadow: '0 12px 36px rgba(0, 0, 0, 0.5)',
-        backdropFilter: 'blur(12px)',
+        backgroundColor: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-md)',
+        padding: '20px',
         position: 'relative',
       }}
     >
@@ -299,8 +297,8 @@ export default function EmotionTimelineChart({
               MULTI-DIMENSIONAL EMOTION & SENTIMENT FLUCTUATIONS
             </h3>
           </div>
-          <p style={{ margin: '6px 0 0 0', fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
-            Fine-grained emotion tracking ({totalDatapoints || normalizedTimeline.reduce((s, pt) => s + (pt.sample_count || 1), 0)} observations cataloged across {n} chronological observation windows)
+          <p style={{ margin: '4px 0 0 0', fontSize: '12px', color: 'var(--text-secondary)' }}>
+            Emotion — 3-tier pipeline (heuristics → DeBERTa-v3 → Qwen), {totalDatapoints || normalizedTimeline.reduce((s, pt) => s + (pt.sample_count || 1), 0)} comments analyzed
           </p>
         </div>
 

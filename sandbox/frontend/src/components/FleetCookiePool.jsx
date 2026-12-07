@@ -11,6 +11,11 @@ import {
   FiFileText,
   FiShield
 } from 'react-icons/fi';
+import PageHeader from './ui/PageHeader';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
+import DataTable from './ui/DataTable';
+import { EmptyState } from './ui/States';
 
 export default function FleetCookiePool() {
   const [cookies, setCookies] = useState([]);
@@ -18,6 +23,7 @@ export default function FleetCookiePool() {
   const [loading, setLoading] = useState(true);
   const [uploadPlatform, setUploadPlatform] = useState('instagram');
   const [uploading, setUploading] = useState(false);
+  const [showUpload, setShowUpload] = useState(false);
 
   const loadData = async () => {
     setLoading(true);
@@ -27,7 +33,6 @@ export default function FleetCookiePool() {
         api.fleetGetCookieLeases()
       ]);
 
-      // Normalize cookies response: either { cookies: [...] } or { facebook: [...], instagram: [...] }
       let flattenedCookies = [];
       if (Array.isArray(cRes?.cookies)) {
         flattenedCookies = cRes.cookies;
@@ -47,7 +52,6 @@ export default function FleetCookiePool() {
       }
       setCookies(flattenedCookies);
 
-      // Normalize leases response: either { leases: [...] } or { facebook: [...], instagram: [...] }
       let flattenedLeases = [];
       if (Array.isArray(lRes?.leases)) {
         flattenedLeases = lRes.leases;
@@ -80,12 +84,12 @@ export default function FleetCookiePool() {
 
   useEffect(() => {
     loadData();
-    const interval = setInterval(loadData, 6000);
+    const interval = setInterval(loadData, 8000);
     return () => clearInterval(interval);
   }, []);
 
   const handleDelete = async (platform, filename) => {
-    if (!window.confirm(`Delete cookie ${filename} for ${platform}?`)) return;
+    if (!window.confirm(`Permanently delete session file ${filename} for ${platform}?`)) return;
     try {
       await api.fleetDeleteCookie(platform, filename);
       await loadData();
@@ -109,7 +113,7 @@ export default function FleetCookiePool() {
         body: formData
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      alert(`Cookie ${file.name} uploaded successfully for ${uploadPlatform}`);
+      setShowUpload(false);
       await loadData();
     } catch (err) {
       alert(`Upload error: ${err.message}`);
@@ -119,277 +123,240 @@ export default function FleetCookiePool() {
     }
   };
 
-  return (
-    <div style={{ padding: '24px 32px', color: '#f8fafc', maxWidth: 1600, margin: '0 auto' }}>
-      {/* Top Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FiKey color="#38bdf8" /> Osam Session Cookie Pool & Mutex Leases
-          </h1>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Thread-safe Netscape session files, per-platform rotation mutexes, and bot challenge cooldowns.
-          </p>
-        </div>
+  const availableCount = leases.filter(l => l.status === 'available').length;
+  const inUseCount = leases.filter(l => l.status === 'in_use').length;
+  const coolingCount = leases.filter(l => l.status === 'cooling_down').length;
+  const compromisedCount = leases.filter(l => l.is_compromised).length;
 
-        <button
-          onClick={loadData}
-          disabled={loading}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '8px 14px',
-            borderRadius: 8,
-            background: 'rgba(255,255,255,0.04)',
-            border: '1px solid rgba(255,255,255,0.1)',
-            color: '#cbd5e1',
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer'
-          }}
+  const cookieColumns = [
+    {
+      key: 'platform',
+      label: 'Platform',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontWeight: 600, textTransform: 'capitalize', color: 'var(--text-primary)' }}>
+          {row.platform}
+        </span>
+      )
+    },
+    {
+      key: 'filename',
+      label: 'Session File',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-primary)' }}>
+          {row.filename}
+        </span>
+      )
+    },
+    {
+      key: 'size_bytes',
+      label: 'Size',
+      align: 'right',
+      render: (row) => (
+        <span style={{ color: 'var(--text-muted)', fontFamily: 'var(--font-mono)', fontSize: 11 }}>
+          {row.size_bytes ? `${Math.round(row.size_bytes / 1024)} KB` : '—'}
+        </span>
+      )
+    },
+    {
+      key: 'last_modified',
+      label: 'Last Modified',
+      sortable: true,
+      render: (row) => (
+        <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>
+          {row.last_modified ? new Date(row.last_modified).toLocaleString() : '—'}
+        </span>
+      )
+    },
+    {
+      key: 'status',
+      label: 'Pool Status',
+      render: (row) => {
+        const matchingLease = leases.find(
+          l => l.platform.toLowerCase() === row.platform.toLowerCase() &&
+          (l.filename === row.filename || l.name === row.filename.replace(/\.txt$/, ''))
+        );
+        const leaseStatus = matchingLease ? matchingLease.status : 'available';
+        const isCompromised = Boolean(matchingLease?.is_compromised);
+        const useCount = matchingLease?.use_count ?? 0;
+
+        if (isCompromised) {
+          return <Chip variant="status" status="critical" label="Compromised" />;
+        }
+        if (leaseStatus === 'in_use') {
+          return <Chip variant="status" status="running" label="Leased (In-use)" />;
+        }
+        if (leaseStatus === 'cooling_down') {
+          return <Chip variant="status" status="warning" label={`Cooling (${matchingLease.cooldown_remaining_sec}s)`} />;
+        }
+        return <Chip variant="status" status="ok" label={`Ready (${useCount} runs)`} />;
+      }
+    },
+    {
+      key: 'actions',
+      label: '',
+      align: 'right',
+      render: (row) => (
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={() => handleDelete(row.platform, row.filename)}
+          style={{ color: 'var(--critical)' }}
+          title="Delete session file"
         >
-          <FiRefreshCw size={13} className={loading ? 'spin' : ''} />
-          <span>Sync Leases</span>
-        </button>
-      </div>
+          <FiTrash2 size={12} style={{ marginRight: 4 }} /> Delete
+        </Button>
+      )
+    }
+  ];
 
-      {/* Upload Drawer Card */}
+  return (
+    <div style={{ padding: '24px 32px', color: 'var(--text-primary)', maxWidth: 1600, margin: '0 auto' }}>
+      {/* Canonical PageHeader */}
+      <PageHeader
+        title="Sessions & Cookies"
+        subtitle="Session files grant account access. Handle as credentials."
+        actions={
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowUpload(!showUpload)}
+            >
+              <FiUpload size={12} style={{ marginRight: 6 }} />
+              {showUpload ? 'Close upload' : 'Upload session'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={loadData}
+              disabled={loading}
+            >
+              <FiRefreshCw size={12} className={loading ? 'spin' : ''} style={{ marginRight: 6 }} />
+              Sync leases
+            </Button>
+          </div>
+        }
+      />
+
+      {/* Upload Session Drawer */}
+      {showUpload && (
+        <div style={{
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: 16,
+          marginBottom: 20,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          flexWrap: 'wrap',
+          gap: 16
+        }}>
+          <div>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)' }}>
+              Upload Netscape Session File
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 2 }}>
+              Export cookies via browser extension and upload plain .txt file into credentials pool.
+            </div>
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <select
+              value={uploadPlatform}
+              onChange={e => setUploadPlatform(e.target.value)}
+              style={{
+                background: 'var(--bg-surface-2)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '6px 10px',
+                color: 'var(--text-primary)',
+                fontSize: 12
+              }}
+            >
+              <option value="instagram">Instagram</option>
+              <option value="x">X (Twitter)</option>
+              <option value="facebook">Facebook</option>
+              <option value="reddit">Reddit</option>
+            </select>
+
+            <label style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '6px 12px',
+              borderRadius: 'var(--radius-sm)',
+              background: 'var(--accent)',
+              color: '#fff',
+              fontWeight: 500,
+              fontSize: 12,
+              cursor: uploading ? 'not-allowed' : 'pointer'
+            }}>
+              <span>{uploading ? 'Uploading...' : 'Choose .txt file'}</span>
+              <input
+                type="file"
+                accept=".txt"
+                onChange={handleFileUpload}
+                disabled={uploading}
+                style={{ display: 'none' }}
+              />
+            </label>
+          </div>
+        </div>
+      )}
+
+      {/* Status Bar for Mutex Leases */}
       <div style={{
-        background: 'rgba(15, 20, 34, 0.78)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 12,
-        padding: 18,
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-md)',
+        padding: '12px 16px',
         marginBottom: 20,
         display: 'flex',
         alignItems: 'center',
         justifyContent: 'space-between',
         flexWrap: 'wrap',
-        gap: 16
+        gap: 12
       }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <FiUpload size={22} color="#38bdf8" />
-          <div>
-            <div style={{ fontSize: 14, fontWeight: 700 }}>Upload Netscape Cookie File</div>
-            <div style={{ fontSize: 12, color: '#94a3b8' }}>
-              Export cookies via browser extension ("Get cookies.txt LOCALLY") and upload to pool.
-            </div>
-          </div>
+        <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em' }}>
+          Session Lease Telemetry ({leases.length} tracked)
         </div>
-
-        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-          <select
-            value={uploadPlatform}
-            onChange={e => setUploadPlatform(e.target.value)}
-            style={{
-              background: 'rgba(10, 14, 26, 0.8)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              borderRadius: 6,
-              padding: '8px 12px',
-              color: '#fff',
-              fontSize: 13
-            }}
-          >
-            <option value="instagram">Instagram</option>
-            <option value="x">X (Twitter)</option>
-            <option value="facebook">Facebook</option>
-            <option value="reddit">Reddit</option>
-          </select>
-
-          <label style={{
-            display: 'inline-flex',
-            alignItems: 'center',
-            gap: 6,
-            padding: '8px 16px',
-            borderRadius: 6,
-            background: '#1f6cc6',
-            color: '#fff',
-            fontWeight: 600,
-            fontSize: 13,
-            cursor: uploading ? 'not-allowed' : 'pointer'
-          }}>
-            <span>{uploading ? 'Uploading...' : 'Choose .txt File'}</span>
-            <input
-              type="file"
-              accept=".txt"
-              onChange={handleFileUpload}
-              disabled={uploading}
-              style={{ display: 'none' }}
-            />
-          </label>
+        <div style={{ display: 'flex', gap: 16, fontSize: 12 }}>
+          <span style={{ color: 'var(--ok)' }}>● Available: {availableCount}</span>
+          <span style={{ color: 'var(--accent)' }}>● Leased: {inUseCount}</span>
+          <span style={{ color: 'var(--warning)' }}>● Cooling: {coolingCount}</span>
+          {compromisedCount > 0 && (
+            <span style={{ color: 'var(--critical)' }}>● Compromised: {compromisedCount}</span>
+          )}
         </div>
       </div>
 
-      {/* Cookie Mutex Lease Strip */}
+      {/* Sessions DataTable */}
       <div style={{
-        background: 'rgba(15, 20, 34, 0.78)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 12,
-        padding: 16,
-        marginBottom: 20
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-md)',
+        overflow: 'hidden'
       }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-          <div style={{ fontSize: 12, fontWeight: 700, color: '#94a3b8', textTransform: 'uppercase' }}>
-            Real-Time Mutex Leases ({leases.length})
-          </div>
-          <div style={{ display: 'flex', gap: 12, fontSize: 12 }}>
-            <span style={{ color: '#10b981' }}>● Available: {leases.filter(l => l.status === 'available').length}</span>
-            <span style={{ color: '#38bdf8' }}>● In-Use: {leases.filter(l => l.status === 'in_use').length}</span>
-            <span style={{ color: '#f59e0b' }}>● Cooling: {leases.filter(l => l.status === 'cooling_down').length}</span>
-            {leases.some(l => l.is_compromised) && (
-              <span style={{ color: '#ef4444' }}>● Compromised: {leases.filter(l => l.is_compromised).length}</span>
-            )}
-          </div>
-        </div>
-
-        {leases.length === 0 ? (
-          <div style={{ color: '#64748b', fontSize: 13 }}>
-            No registered cookies in the mutex lease pool.
-          </div>
+        {cookies.length === 0 && !loading ? (
+          <EmptyState
+            title="No session files registered"
+            description="No Netscape cookie files found in sessions repository. Upload a session file to enable authenticated collection."
+            action={
+              <Button variant="primary" size="sm" onClick={() => setShowUpload(true)}>
+                Upload first session
+              </Button>
+            }
+          />
         ) : (
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-            {leases.map((l, idx) => {
-              const isBusy = l.status === 'in_use';
-              const isCooling = l.status === 'cooling_down';
-              const isComp = l.is_compromised;
-              const badgeBg = isBusy ? 'rgba(56, 189, 248, 0.15)' : isCooling ? 'rgba(245, 158, 11, 0.15)' : isComp ? 'rgba(239, 68, 68, 0.15)' : 'rgba(16, 185, 129, 0.1)';
-              const badgeBorder = isBusy ? 'rgba(56, 189, 248, 0.4)' : isCooling ? 'rgba(245, 158, 11, 0.4)' : isComp ? 'rgba(239, 68, 68, 0.4)' : 'rgba(16, 185, 129, 0.3)';
-              const dotColor = isBusy ? '#38bdf8' : isCooling ? '#f59e0b' : isComp ? '#ef4444' : '#10b981';
-
-              return (
-                <div
-                  key={idx}
-                  style={{
-                    padding: '8px 12px',
-                    borderRadius: 8,
-                    background: badgeBg,
-                    border: `1px solid ${badgeBorder}`,
-                    fontSize: 12,
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 8
-                  }}
-                >
-                  <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor }}></span>
-                  <strong style={{ color: '#f8fafc', textTransform: 'uppercase' }}>{l.platform}:</strong>
-                  <span style={{ color: '#cbd5e1', fontFamily: 'monospace' }}>{l.filename}</span>
-                  <span style={{ color: dotColor, fontSize: 10, fontWeight: 700, textTransform: 'uppercase' }}>
-                    {isBusy ? `HELD (Worker ${l.worker_id || 'active'})` : isCooling ? `COOLING (${l.cooldown_remaining_sec}s)` : isComp ? 'COMPROMISED' : `READY (${l.use_count} runs)`}
-                  </span>
-                </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      {/* Cookies Inventory Table */}
-      <div style={{
-        background: 'rgba(15, 20, 34, 0.78)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 12,
-        padding: 20
-      }}>
-        <h3 style={{ fontSize: 15, margin: '0 0 14px', fontWeight: 700 }}>
-          Archived Session Cookie Files ({cookies.length})
-        </h3>
-
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '30px 0', color: '#94a3b8' }}>
-            <FiRefreshCw className="spin" size={24} style={{ marginBottom: 8 }} />
-            <div>Loading session cookie repository...</div>
-          </div>
-        ) : cookies.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '30px 0', color: '#64748b' }}>
-            No Netscape cookie files found in `sessions/` or `Cookies/`.
-          </div>
-        ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', textAlign: 'left' }}>
-                <th style={{ padding: '10px 12px' }}>Platform</th>
-                <th style={{ padding: '10px 12px' }}>Filename</th>
-                <th style={{ padding: '10px 12px' }}>File Size</th>
-                <th style={{ padding: '10px 12px' }}>Last Modified</th>
-                <th style={{ padding: '10px 12px' }}>Pool Status</th>
-                <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {cookies.map((c, i) => {
-                const matchingLease = leases.find(
-                  l => l.platform.toLowerCase() === c.platform.toLowerCase() &&
-                  (l.filename === c.filename || l.name === c.filename.replace(/\.txt$/, ''))
-                );
-                const leaseStatus = matchingLease ? matchingLease.status : 'available';
-                const isCompromised = Boolean(matchingLease?.is_compromised);
-                const useCount = matchingLease?.use_count ?? 0;
-
-                return (
-                  <tr key={i} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                    <td style={{ padding: '12px 12px', fontWeight: 700, textTransform: 'capitalize', color: '#38bdf8' }}>
-                      {c.platform}
-                    </td>
-                    <td style={{ padding: '12px 12px', fontFamily: 'monospace', color: '#e2e8f0' }}>
-                      {c.filename}
-                    </td>
-                    <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
-                      {c.size_bytes ? `${Math.round(c.size_bytes / 1024)} KB` : '—'}
-                    </td>
-                    <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
-                      {c.last_modified ? new Date(c.last_modified).toLocaleString() : '—'}
-                    </td>
-                    <td style={{ padding: '12px 12px' }}>
-                      <span style={{
-                        padding: '3px 8px',
-                        borderRadius: 10,
-                        fontSize: 10,
-                        fontWeight: 700,
-                        background: isCompromised
-                          ? 'rgba(239, 68, 68, 0.2)'
-                          : leaseStatus === 'in_use'
-                          ? 'rgba(56, 189, 248, 0.2)'
-                          : leaseStatus === 'cooling_down'
-                          ? 'rgba(245, 158, 11, 0.2)'
-                          : 'rgba(16, 185, 129, 0.2)',
-                        color: isCompromised
-                          ? '#ef4444'
-                          : leaseStatus === 'in_use'
-                          ? '#38bdf8'
-                          : leaseStatus === 'cooling_down'
-                          ? '#f59e0b'
-                          : '#10b981'
-                      }}>
-                        {isCompromised
-                          ? 'COMPROMISED'
-                          : leaseStatus === 'in_use'
-                          ? 'LEASED / IN-USE'
-                          : leaseStatus === 'cooling_down'
-                          ? 'COOLING DOWN'
-                          : `READY (${useCount} runs)`}
-                      </span>
-                    </td>
-                    <td style={{ padding: '12px 12px', textAlign: 'right' }}>
-                      <button
-                        onClick={() => handleDelete(c.platform, c.filename)}
-                        style={{
-                          padding: '4px 8px',
-                          borderRadius: 4,
-                          background: 'rgba(239,68,68,0.15)',
-                          color: '#ef4444',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: 11
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
+          <DataTable
+            columns={cookieColumns}
+            data={cookies}
+            keyField="filename"
+            emptyMessage="No session files registered in pool."
+          />
         )}
       </div>
     </div>

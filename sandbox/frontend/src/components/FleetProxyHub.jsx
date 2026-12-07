@@ -10,6 +10,12 @@ import {
   FiActivity,
   FiGlobe
 } from 'react-icons/fi';
+import PageHeader from './ui/PageHeader';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
+import DataTable from './ui/DataTable';
+import KpiStrip from './ui/KpiStrip';
+import { EmptyState } from './ui/States';
 
 export default function FleetProxyHub() {
   const [proxies, setProxies] = useState([]);
@@ -90,152 +96,168 @@ export default function FleetProxyHub() {
   const slowCount = proxies.filter(p => p.latency_ms && p.latency_ms >= 800).length;
   const offlineCount = proxies.filter(p => p.status === 'offline' || p.status === 'error').length;
 
+  const kpis = [
+    { label: 'Total Egress Nodes', value: proxies.length },
+    { label: 'Online (<800ms)', value: onlineCount, status: onlineCount > 0 ? 'ok' : 'neutral' },
+    { label: 'Degraded (>800ms)', value: slowCount, status: slowCount > 0 ? 'warning' : 'neutral' },
+    { label: 'Offline / Error', value: offlineCount, status: offlineCount > 0 ? 'critical' : 'neutral' },
+  ];
+
+  const proxyColumns = [
+    {
+      key: 'protocol',
+      label: 'Protocol',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontWeight: 600, textTransform: 'uppercase', color: 'var(--text-primary)', fontSize: 11 }}>
+          {row.protocol || 'HTTP'}
+        </span>
+      )
+    },
+    {
+      key: 'endpoint',
+      label: 'Masked Endpoint',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 12, color: 'var(--text-primary)' }}>
+          {row.masked_url || row.host || row.id}
+        </span>
+      )
+    },
+    {
+      key: 'exit_ip',
+      label: 'Exit IP',
+      render: (row) => (
+        <span style={{ color: 'var(--text-secondary)', fontFamily: 'var(--font-mono)', fontSize: 12 }}>
+          {row.exit_ip || '—'}
+        </span>
+      )
+    },
+    {
+      key: 'latency_ms',
+      label: 'Latency',
+      align: 'right',
+      sortable: true,
+      render: (row) => {
+        if (row.latency_ms === undefined || row.latency_ms === null) {
+          return <span style={{ color: 'var(--text-muted)', fontSize: 11 }}>Not tested</span>;
+        }
+        const color = row.latency_ms < 500 ? 'var(--ok)' : row.latency_ms < 1000 ? 'var(--warning)' : 'var(--critical)';
+        return (
+          <span style={{ color, fontFamily: 'var(--font-mono)', fontSize: 12, fontWeight: 600 }}>
+            {row.latency_ms} ms
+          </span>
+        );
+      }
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      sortable: true,
+      render: (row) => {
+        const isOnline = row.status === 'online';
+        const isOffline = row.status === 'offline' || row.status === 'error';
+        const statusType = isOnline ? 'ok' : isOffline ? 'critical' : 'neutral';
+        return <Chip variant="status" status={statusType} label={row.status || 'Ready'} />;
+      }
+    },
+    {
+      key: 'actions',
+      label: '',
+      align: 'right',
+      render: (row) => (
+        <div style={{ display: 'inline-flex', gap: 6 }}>
+          <Button variant="ghost" size="sm" onClick={() => handleTestSingle(row.id)}>
+            Test
+          </Button>
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={() => handleDelete(row.id)}
+            style={{ color: 'var(--critical)' }}
+          >
+            Delete
+          </Button>
+        </div>
+      )
+    }
+  ];
+
   return (
-    <div style={{ padding: '24px 32px', color: '#f8fafc', maxWidth: 1600, margin: '0 auto' }}>
-      {/* Top Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FiShield color="#38bdf8" /> Osam Proxy Hub & Egress Circuit
-          </h1>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Egress node rotation, latency telemetry, and anti-ban residential gateway pool.
-          </p>
-        </div>
+    <div style={{ padding: '24px 32px', color: 'var(--text-primary)', maxWidth: 1600, margin: '0 auto' }}>
+      {/* Canonical PageHeader */}
+      <PageHeader
+        title="Proxy & Egress"
+        subtitle="Egress node rotation, latency telemetry, and anti-ban residential gateway pool"
+        actions={
+          <div style={{ display: 'flex', gap: 8 }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShowAddDrawer(!showAddDrawer)}
+            >
+              <FiPlus size={12} style={{ marginRight: 6 }} />
+              {showAddDrawer ? 'Close form' : 'Add proxies'}
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleTestAll}
+              disabled={testingAll || proxies.length === 0}
+            >
+              <FiRefreshCw size={12} className={testingAll ? 'spin' : ''} style={{ marginRight: 6 }} />
+              {testingAll ? 'Testing egress...' : 'Test all proxies'}
+            </Button>
+          </div>
+        }
+      />
 
-        <div style={{ display: 'flex', gap: 10 }}>
-          <button
-            onClick={() => setShowAddDrawer(prev => !prev)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '9px 16px',
-              borderRadius: 8,
-              background: '#1f6cc6',
-              color: '#fff',
-              border: 'none',
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: 'pointer'
-            }}
-          >
-            <FiPlus size={15} /> {showAddDrawer ? 'Close Drawer' : 'Add Proxies'}
-          </button>
-
-          <button
-            onClick={handleTestAll}
-            disabled={testingAll}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '9px 16px',
-              borderRadius: 8,
-              background: 'rgba(56, 189, 248, 0.15)',
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              color: '#38bdf8',
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: testingAll ? 'not-allowed' : 'pointer'
-            }}
-          >
-            <FiRefreshCw size={14} className={testingAll ? 'spin' : ''} />
-            <span>{testingAll ? 'Testing Egress Nodes...' : 'Test All Proxies'}</span>
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 20 }}>
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Total Pool Nodes</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{proxies.length}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Online (&lt;800ms)</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#10b981', marginTop: 2 }}>{onlineCount}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Degraded (&gt;800ms)</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>{slowCount}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Offline / Error</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#ef4444', marginTop: 2 }}>{offlineCount}</div>
-        </div>
-      </div>
+      {/* KPI Strip */}
+      {proxies.length > 0 && <KpiStrip items={kpis} style={{ marginBottom: 20 }} />}
 
       {/* Bulk Add Drawer */}
       {showAddDrawer && (
         <div style={{
-          background: 'rgba(15, 20, 34, 0.95)',
-          border: '1px solid rgba(56, 189, 248, 0.3)',
-          borderRadius: 12,
-          padding: 20,
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: 16,
           marginBottom: 20
         }}>
-          <h3 style={{ fontSize: 15, margin: '0 0 8px', fontWeight: 700 }}>
-            Bulk Import Proxies
+          <h3 style={{ fontSize: 13, margin: '0 0 6px', fontWeight: 600, color: 'var(--text-primary)' }}>
+            Import Egress Proxies
           </h3>
-          <p style={{ margin: '0 0 12px', fontSize: 12, color: '#94a3b8' }}>
-            Paste one proxy per line. Format: <code>http://user:pass@host:port</code> or <code>socks5://host:port</code>
+          <p style={{ margin: '0 0 10px', fontSize: 12, color: 'var(--text-secondary)' }}>
+            Paste one proxy per line. Format: <code style={{ fontFamily: 'var(--font-mono)' }}>http://user:pass@host:port</code> or <code style={{ fontFamily: 'var(--font-mono)' }}>socks5://host:port</code>
           </p>
 
           <form onSubmit={handleAddProxies}>
             <textarea
               value={rawProxies}
               onChange={e => setRawProxies(e.target.value)}
-              rows={4}
+              rows={3}
               placeholder="http://proxy1.example.com:8080&#10;socks5://user:pass@127.0.0.1:9050"
               style={{
                 width: '100%',
                 boxSizing: 'border-box',
-                background: 'rgba(10, 14, 26, 0.8)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: 8,
-                padding: 10,
-                color: '#fff',
-                fontFamily: 'monospace',
+                background: 'var(--bg-surface-2)',
+                border: '1px solid var(--border-strong)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '8px 10px',
+                color: 'var(--text-primary)',
+                fontFamily: 'var(--font-mono)',
                 fontSize: 12,
-                marginBottom: 12
+                marginBottom: 10,
+                outline: 'none'
               }}
             />
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="submit"
-                disabled={adding}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 6,
-                  background: '#1f6cc6',
-                  color: '#fff',
-                  border: 'none',
-                  fontWeight: 600,
-                  fontSize: 12,
-                  cursor: 'pointer'
-                }}
-              >
-                {adding ? 'Importing...' : 'Import to Pool'}
-              </button>
-              <button
-                type="button"
-                onClick={() => setShowAddDrawer(false)}
-                style={{
-                  padding: '8px 16px',
-                  borderRadius: 6,
-                  background: 'transparent',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  color: '#94a3b8',
-                  fontSize: 12,
-                  cursor: 'pointer'
-                }}
-              >
+            <div style={{ display: 'flex', gap: 8 }}>
+              <Button type="submit" variant="primary" size="sm" disabled={adding || !rawProxies.trim()}>
+                {adding ? 'Importing...' : 'Import to pool'}
+              </Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => setShowAddDrawer(false)}>
                 Cancel
-              </button>
+              </Button>
             </div>
           </form>
         </div>
@@ -243,102 +265,28 @@ export default function FleetProxyHub() {
 
       {/* Proxies Table */}
       <div style={{
-        background: 'rgba(15, 20, 34, 0.78)',
-        border: '1px solid rgba(255, 255, 255, 0.08)',
-        borderRadius: 12,
-        padding: 20
+        background: 'var(--bg-surface)',
+        border: '1px solid var(--border)',
+        borderRadius: 'var(--radius-md)',
+        overflow: 'hidden'
       }}>
-        {loading ? (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: '#94a3b8' }}>
-            <FiRefreshCw className="spin" size={24} style={{ marginBottom: 8 }} />
-            <div>Loading proxy pool...</div>
-          </div>
-        ) : proxies.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '40px 0', color: '#64748b' }}>
-            No proxies in pool. Scraper will connect directly or use local Tor if available.
-          </div>
+        {proxies.length === 0 && !loading ? (
+          <EmptyState
+            title="No proxies configured"
+            description="The collection engine connects directly or via local gateway. Add proxies to enable residential IP rotation."
+            action={
+              <Button variant="primary" size="sm" onClick={() => setShowAddDrawer(true)}>
+                Add your first proxy
+              </Button>
+            }
+          />
         ) : (
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13 }}>
-            <thead>
-              <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', textAlign: 'left' }}>
-                <th style={{ padding: '10px 12px' }}>Protocol</th>
-                <th style={{ padding: '10px 12px' }}>Masked Endpoint</th>
-                <th style={{ padding: '10px 12px' }}>Exit IP</th>
-                <th style={{ padding: '10px 12px' }}>Latency</th>
-                <th style={{ padding: '10px 12px' }}>Status</th>
-                <th style={{ padding: '10px 12px', textAlign: 'right' }}>Actions</th>
-              </tr>
-            </thead>
-            <tbody>
-              {proxies.map(p => (
-                <tr key={p.id} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                  <td style={{ padding: '12px 12px', fontWeight: 700, color: '#38bdf8', textTransform: 'uppercase' }}>
-                    {p.protocol || 'HTTP'}
-                  </td>
-                  <td style={{ padding: '12px 12px', fontFamily: 'monospace', color: '#e2e8f0' }}>
-                    {p.masked_url || p.host || p.id}
-                  </td>
-                  <td style={{ padding: '12px 12px', color: '#94a3b8' }}>
-                    {p.exit_ip || '—'}
-                  </td>
-                  <td style={{ padding: '12px 12px' }}>
-                    {p.latency_ms !== undefined ? (
-                      <span style={{
-                        color: p.latency_ms < 500 ? '#10b981' : p.latency_ms < 1000 ? '#f59e0b' : '#ef4444',
-                        fontWeight: 700
-                      }}>
-                        {p.latency_ms} ms
-                      </span>
-                    ) : 'Not tested'}
-                  </td>
-                  <td style={{ padding: '12px 12px' }}>
-                    <span style={{
-                      padding: '3px 8px',
-                      borderRadius: 10,
-                      fontSize: 11,
-                      fontWeight: 700,
-                      background: p.status === 'online' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(239, 68, 68, 0.2)',
-                      color: p.status === 'online' ? '#10b981' : '#ef4444'
-                    }}>
-                      {p.status || 'READY'}
-                    </span>
-                  </td>
-                  <td style={{ padding: '12px 12px', textAlign: 'right' }}>
-                    <div style={{ display: 'inline-flex', gap: 8 }}>
-                      <button
-                        onClick={() => handleTestSingle(p.id)}
-                        style={{
-                          padding: '4px 8px',
-                          borderRadius: 4,
-                          background: 'rgba(56,189,248,0.15)',
-                          color: '#38bdf8',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: 11
-                        }}
-                      >
-                        Test
-                      </button>
-                      <button
-                        onClick={() => handleDelete(p.id)}
-                        style={{
-                          padding: '4px 8px',
-                          borderRadius: 4,
-                          background: 'rgba(239,68,68,0.15)',
-                          color: '#ef4444',
-                          border: 'none',
-                          cursor: 'pointer',
-                          fontSize: 11
-                        }}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          <DataTable
+            columns={proxyColumns}
+            data={proxies}
+            keyField="id"
+            emptyMessage="No proxies registered in pool."
+          />
         )}
       </div>
     </div>

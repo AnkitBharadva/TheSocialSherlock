@@ -8,7 +8,9 @@ Exposes endpoints for:
   - One-click Osam deep scrape triggers
 """
 import re
-from fastapi import APIRouter, HTTPException, BackgroundTasks, Query
+from fastapi import APIRouter, HTTPException, BackgroundTasks, Query, Depends
+from app.admin.auth import require_role, get_current_user
+from app.db.schemas import UserRole
 from pydantic import BaseModel
 from typing import Dict, Any, Optional, List
 
@@ -80,7 +82,7 @@ async def get_live_trends():
     return data
 
 
-@router.post("/refresh")
+@router.post("/refresh", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def refresh_trends(background_tasks: BackgroundTasks):
     """Trigger an immediate multi-platform sweep and recalculate semantic trend trajectories."""
     trends = await global_semantic_engine.run_trend_detection_cycle()
@@ -147,7 +149,7 @@ async def list_trend_sources(platform: Optional[str] = Query(None)):
     }
 
 
-@router.post("/sources")
+@router.post("/sources", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def add_trend_source(req: AddSourceRequest):
     """Add a new ingestion channel/source dynamically."""
     if not req.platform or not req.target:
@@ -168,7 +170,7 @@ async def add_trend_source(req: AddSourceRequest):
     }
 
 
-@router.patch("/sources/{source_id}/toggle")
+@router.patch("/sources/{source_id}/toggle", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def toggle_trend_source(source_id: str, req: ToggleSourceRequest):
     """Toggle or update enabled state of an ingestion source."""
     updated = global_source_manager.toggle_source(source_id, enabled=req.enabled)
@@ -181,7 +183,7 @@ async def toggle_trend_source(source_id: str, req: ToggleSourceRequest):
     }
 
 
-@router.delete("/sources/{source_id}")
+@router.delete("/sources/{source_id}", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def delete_trend_source(source_id: str):
     """Delete an ingestion source."""
     deleted = global_source_manager.delete_source(source_id)
@@ -193,7 +195,7 @@ async def delete_trend_source(source_id: str):
     }
 
 
-@router.post("/sources/reset")
+@router.post("/sources/reset", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def reset_trend_sources():
     """Reset all ingestion sources to default fleet."""
     sources = global_source_manager.reset_to_defaults()
@@ -230,7 +232,7 @@ async def get_trend_mentions(trend_id: str, limit: int = Query(default=30, ge=1,
     }
 
 
-@router.post("/{trend_id}/deep-scrape")
+@router.post("/{trend_id}/deep-scrape", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def trigger_trend_deep_scrape(trend_id: str, platform: str = "x", posts_count: int = 15):
     """
     Bridge directly into Osam ScrapeFleet to deep-scrape the target hashtag

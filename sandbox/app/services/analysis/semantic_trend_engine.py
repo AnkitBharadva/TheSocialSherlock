@@ -449,8 +449,8 @@ class SemanticTrendEngine:
             texts = [s.text for s in raw_signals]
             signal_embeddings = self.embed_texts(texts)
 
-            # 3. Load active clusters from PostgreSQL for Online Streaming Assignment
-            active_clusters = await global_trend_store.get_all_active_centroids(min_weight=0.3)
+            # 3. Load active clusters from PostgreSQL for Online Streaming Assignment (last 24h active horizon)
+            active_clusters = await global_trend_store.get_all_active_centroids(min_weight=0.3, max_age_hours=24)
             logger.info(f"[SemanticEngine] Loaded {len(active_clusters)} active clusters from PostgreSQL.")
 
             # In-memory working clusters for current cycle
@@ -575,24 +575,36 @@ class SemanticTrendEngine:
                 sentiment_score, controversy_index = self._compute_sentiment_and_controversy(all_texts)
 
                 # C. Chronological Age & Derivatives
-                # C. Chronological Age & Derivatives
                 first_ts = c_data["first_detected_at"]
                 if first_ts.tzinfo is None:
                     first_ts = first_ts.replace(tzinfo=timezone.utc)
                 age_hours = max(0.05, (now - first_ts).total_seconds() / 3600.0)
 
-                # Regularized Velocity V(t) = dN / (dt + tau_window) [mentions / hour]
-                tau_window = 0.5  # 30-min window regularization
-                effective_time = age_hours + tau_window
-                velocity_per_hour = round(total_mentions / effective_time, 1)
+                latest_ts = c_data["latest_activity_at"]
+                if latest_ts.tzinfo is None:
+                    latest_ts = latest_ts.replace(tzinfo=timezone.utc)
+                hours_inactive = max(0.0, (now - latest_ts).total_seconds() / 3600.0)
 
-                # Acceleration factor: compare recent activity (last 2h) vs baseline
+                # Recent activity in last 2 hours
                 recent_mentions = sum(
                     1 for d in c_data["docs"]
                     if (now - (d["timestamp"].replace(tzinfo=timezone.utc) if d["timestamp"].tzinfo is None else d["timestamp"])).total_seconds() <= 7200
                 )
                 recent_ratio = recent_mentions / max(1, doc_count)
-                acceleration_factor = round(recent_ratio * (1.0 + math.log10(total_mentions + 1)), 2)
+
+                # Real-time velocity: zero only if no new docs in this cycle and inactive > 3 hours
+                if doc_count == 0 and (hours_inactive > 3.0 or recent_mentions == 0):
+                    velocity_per_hour = 0.0
+                    acceleration_factor = 0.0
+                else:
+                    effective_recent = max(recent_mentions, doc_count)
+                    recent_vel = effective_recent / 2.0
+                    tau_window = 0.5
+                    effective_time = age_hours + tau_window
+                    lifetime_vel = total_mentions / effective_time
+                    velocity_per_hour = round(max(0.5, recent_vel, 0.4 * lifetime_vel + 0.6 * recent_vel), 1)
+                    effective_ratio = effective_recent / max(1, doc_count)
+                    acceleration_factor = round(max(1.0, effective_ratio * (1.0 + math.log10(total_mentions + 1))), 2)
 
                 # D. Statistical Z-Score Burst Anomaly Calculation
                 hourly_history = await global_trend_store.get_hourly_baseline(c_id, hours=24)
@@ -603,23 +615,17 @@ class SemanticTrendEngine:
                     burst_z = (recent_mentions - mu) / sigma
                 else:
                     # Poisson arrival assumption (mu=0.5, sigma=0.71)
-                    burst_z = (velocity_per_hour - 0.5) / 1.21
+                    burst_z = (velocity_per_hour - 0.5) / 1.21 if velocity_per_hour > 0 else 0.0
                 burst_z_score = max(0.0, round(burst_z, 2))
 
                 # E. Platform Diversity & Virality Ranking Score (0 - 100)
-                # Recalibrated to properly use the 25-99 range:
-                #   - Singletons from 1 platform: ~30-55
-                #   - Multi-mention single platform: ~45-70
-                #   - Multi-platform emerging: ~55-80
-                #   - True viral multi-platform breakouts: ~80-99
                 plat_count = len(c_data["platforms"])
 
-                # Volume: logarithmic scaling, but gentler base
-                # 1 mention → 3, 2 → 4.5, 5 → 7, 10 → 10, 50 → 17, 100+ → 20
+                # Volume: logarithmic scaling
                 vol_pts = min(20.0, 10.0 * math.log10(total_mentions + 1))
 
-                # Velocity: meaningful only when > 1/hr
-                vel_pts = min(15.0, 7.5 * min(2.0, velocity_per_hour / 5.0))
+                # Velocity: meaningful only when > 0.5/hr
+                vel_pts = min(15.0, 7.5 * min(2.0, velocity_per_hour / 3.0))
 
                 # Acceleration: rewards actual pick-up
                 acc_pts = min(10.0, 5.0 * min(2.0, acceleration_factor))
@@ -627,29 +633,31 @@ class SemanticTrendEngine:
                 # Burst Z-score: statistical anomaly signal
                 z_pts = min(10.0, 2.5 * min(4.0, burst_z_score))
 
-                # Platform diversity: BIG bonus for cross-platform validation
-                # 1 platform = 0, 2 = 12, 3 = 20, 4+ = 25
+                # Platform diversity: bonus for cross-platform validation
                 plat_pts = min(25.0, (plat_count - 1) * 10.0)
 
-                # Engagement: relative to platform norms, not absolute log
-                # Scale engagement by dividing by mention count to get per-post quality
+                # Engagement
                 avg_engagement = total_engagement / max(1, total_mentions)
                 eng_pts = min(10.0, 3.0 * math.log10(max(1, avg_engagement)))
 
-                # Title quality penalty: short or low-info titles penalized
+                # Title quality bonus
                 title_len = len(c_data["canonical_name"])
-                quality_bonus = 0.0
-                if title_len >= 25:
-                    quality_bonus = 4.0  # Informative headline
-                elif title_len >= 15:
-                    quality_bonus = 2.0  # Decent headline
-                # else: no bonus — short/noisy title
+                quality_bonus = 4.0 if title_len >= 25 else (2.0 if title_len >= 15 else 0.0)
 
                 raw_score = vol_pts + vel_pts + acc_pts + z_pts + plat_pts + eng_pts + quality_bonus
-                virality_score = min(99, max(25, int(raw_score)))
+
+                # Inactivity decay: sharply decay virality score if inactive > 3 hours
+                if hours_inactive > 3.0:
+                    inactivity_decay = math.exp(-0.25 * (hours_inactive - 3.0))
+                    raw_score = raw_score * inactivity_decay
+
+                virality_score = min(99, max(20, int(raw_score)))
 
                 # F. Trajectory State Machine
-                if virality_score >= 70 and plat_count >= 2:
+                if hours_inactive > 4.0 or velocity_per_hour == 0.0:
+                    trajectory = "SUBSIDING"
+                    trajectory_desc = f"Discussion cooling down. No new signals in last {int(hours_inactive)}h."
+                elif virality_score >= 70 and plat_count >= 2 and velocity_per_hour >= 1.0:
                     trajectory = "VIRAL_SURGE"
                     trajectory_desc = "Exponential multi-platform breakout. Peak transmission velocity across forums."
                 elif age_hours <= 4.0 and (burst_z_score >= self.EMERGING_Z_THRESHOLD or virality_score >= 40) and acceleration_factor >= 1.0:
@@ -661,7 +669,7 @@ class SemanticTrendEngine:
                 elif total_mentions >= 3 and (c_data["decayed_weight"] < total_mentions * 0.4 or acceleration_factor < 0.5):
                     trajectory = "SUBSIDING"
                     trajectory_desc = "Discussion cooling down relative to genesis spike."
-                elif virality_score >= 40:
+                elif virality_score >= 35 and velocity_per_hour > 0.0:
                     trajectory = "EMERGING"
                     trajectory_desc = "Emerging discussion gaining early traction across active feeds."
                 else:
@@ -814,17 +822,21 @@ class SemanticTrendEngine:
             return self._master_trends if self._master_trends else self._current_trends
 
     async def get_cached_trends(self) -> Dict[str, Any]:
-        """Return instantaneous snapshot of trends from cache, with DB fallback."""
+        """Return instantaneous snapshot of trends from cache, with DB fallback and auto-sweep on stale data."""
         if not self._master_trends and not self._current_trends:
-            # First boot: check database before triggering full scrape
+            # First boot: check database for recent trends within active horizon (last 24 hours)
             try:
-                db_trends = await global_trend_store.get_active_trends(60)
+                db_trends = await global_trend_store.get_active_trends(60, max_age_hours=24)
                 if db_trends:
                     self._current_trends = db_trends
                     from app.services.analysis.master_trend_synthesizer import global_master_synthesizer
                     self._master_trends = await global_master_synthesizer.synthesize(db_trends)
-            except Exception:
-                pass
+                else:
+                    # If no recent active trends exist, trigger immediate live sweep
+                    logger.info("[SemanticEngine] No active trends within 24h horizon. Triggering immediate live sweep...")
+                    await self.run_trend_detection_cycle()
+            except Exception as e:
+                logger.error(f"[SemanticEngine] Error fetching or synthesizing trends: {e}")
 
         trends_to_serve = self._master_trends if self._master_trends else self._current_trends
 

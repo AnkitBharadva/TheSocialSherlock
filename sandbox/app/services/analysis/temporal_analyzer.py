@@ -15,6 +15,21 @@ import logging
 logger = logging.getLogger("trinetra.temporal_analyzer")
 
 
+def _to_utc_dt(dt_val) -> Optional[datetime]:
+    if not dt_val:
+        return None
+    if isinstance(dt_val, str):
+        try:
+            dt_val = datetime.fromisoformat(dt_val.replace("Z", "+00:00"))
+        except Exception:
+            return None
+    if isinstance(dt_val, datetime):
+        if dt_val.tzinfo is None:
+            return dt_val.replace(tzinfo=timezone.utc)
+        return dt_val.astimezone(timezone.utc)
+    return None
+
+
 class TemporalAnalyzer:
     """Computes mathematical chronological phases, cross-platform latency, viral momentum, and event timelines."""
 
@@ -41,12 +56,7 @@ class TemporalAnalyzer:
 
         # 1. Ingest News Articles
         for art in news_articles:
-            dt = art.get("published_at")
-            if isinstance(dt, str):
-                try:
-                    dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-                except Exception:
-                    dt = None
+            dt = _to_utc_dt(art.get("published_at"))
             if dt:
                 all_events.append({
                     "dt": dt,
@@ -63,12 +73,7 @@ class TemporalAnalyzer:
 
         # 2. Ingest Social Posts
         for post in social_posts:
-            dt = post.get("posted_at")
-            if isinstance(dt, str):
-                try:
-                    dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-                except Exception:
-                    dt = None
+            dt = _to_utc_dt(post.get("posted_at"))
             if dt:
                 raw_plat = (post.get("platform") or "social").lower()
                 all_events.append({
@@ -88,12 +93,7 @@ class TemporalAnalyzer:
 
         # 3. Ingest Significant Comments
         for com in comments:
-            dt = com.get("commented_at")
-            if isinstance(dt, str):
-                try:
-                    dt = datetime.fromisoformat(dt.replace("Z", "+00:00"))
-                except Exception:
-                    dt = None
+            dt = _to_utc_dt(com.get("commented_at"))
             if dt:
                 all_events.append({
                     "dt": dt,

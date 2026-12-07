@@ -26,6 +26,20 @@ logger.setLevel(logging.INFO)
 _CACHED_OLLAMA_MODEL: Optional[str] = None
 
 
+def _extract_content(resp_json: dict) -> Optional[str]:
+    """Safely extract content string without throwing IndexError or AttributeError."""
+    if not isinstance(resp_json, dict):
+        return None
+    choices = resp_json.get("choices")
+    if not choices or not isinstance(choices, list):
+        return None
+    msg = choices[0].get("message") or {}
+    content = msg.get("content")
+    if content and isinstance(content, str):
+        return content.strip()
+    return None
+
+
 async def _get_ollama_model(client: httpx.AsyncClient) -> Optional[str]:
     """Auto-detect available model in Ollama."""
     global _CACHED_OLLAMA_MODEL
@@ -77,10 +91,11 @@ async def query_llm_with_fallback(
                     headers={"Authorization": f"Bearer {config.LLM_API_KEY}"} if config.LLM_API_KEY else {}
                 )
                 if resp.status_code == 200:
-                    raw = resp.json()["choices"][0]["message"]["content"].strip()
-                    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-                    logger.info("LLM: Served by LM Studio (%s)", config.LLM_CHAT_MODEL)
-                    return cleaned, f"LM Studio ({config.LLM_CHAT_MODEL})"
+                    raw = _extract_content(resp.json())
+                    if raw:
+                        cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+                        logger.info("LLM: Served by LM Studio (%s)", config.LLM_CHAT_MODEL)
+                        return cleaned, f"LM Studio ({config.LLM_CHAT_MODEL})"
         except Exception as e:
             logger.debug("LLM Tier 1 (LM Studio) unavailable: %s. Escalating to Tier 2 (Groq)...", e)
 
@@ -102,10 +117,11 @@ async def query_llm_with_fallback(
                     json=payload,
                 )
                 if resp.status_code == 200:
-                    raw = resp.json()["choices"][0]["message"]["content"].strip()
-                    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-                    logger.info("LLM: Served by Groq Cloud LPU (%s)", groq_model)
-                    return cleaned, f"Groq LPU ({groq_model})"
+                    raw = _extract_content(resp.json())
+                    if raw:
+                        cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+                        logger.info("LLM: Served by Groq Cloud LPU (%s)", groq_model)
+                        return cleaned, f"Groq LPU ({groq_model})"
                 else:
                     logger.warning("LLM Tier 2 (Groq) returned %d: %s", resp.status_code, resp.text[:120])
         except Exception as e:
@@ -124,10 +140,11 @@ async def query_llm_with_fallback(
                 }
                 resp = await client.post("http://127.0.0.1:11434/v1/chat/completions", json=payload)
                 if resp.status_code == 200:
-                    raw = resp.json()["choices"][0]["message"]["content"].strip()
-                    cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
-                    logger.info("LLM: Served by Ollama (%s)", ollama_model)
-                    return cleaned, f"Ollama ({ollama_model})"
+                    raw = _extract_content(resp.json())
+                    if raw:
+                        cleaned = re.sub(r"<think>.*?</think>", "", raw, flags=re.DOTALL).strip()
+                        logger.info("LLM: Served by Ollama (%s)", ollama_model)
+                        return cleaned, f"Ollama ({ollama_model})"
     except Exception as e:
         logger.warning("LLM Tier 3 (Ollama) error: %s", e)
 

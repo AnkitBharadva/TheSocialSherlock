@@ -11,10 +11,62 @@ from pathlib import Path
 from typing import Dict, Any, Optional
 
 import psutil
-from fastapi import APIRouter, HTTPException
+import ipaddress
+from urllib.parse import urlparse
+from fastapi import APIRouter, HTTPException, Depends
 from pydantic import BaseModel
 
 import config
+from app.admin.auth import get_current_user, require_role
+from app.db.schemas import User, UserRole
+
+
+def is_safe_connection_target(url_or_host: str) -> tuple[bool, str]:
+    """
+    Validates connection target to prevent SSRF against link-local, cloud metadata,
+    and prohibited network resources.
+    """
+    if not url_or_host or not isinstance(url_or_host, str):
+        return False, "Target URL or host is empty."
+    target = url_or_host.strip()
+    if "://" in target:
+        if not target.startswith(("http://", "https://")):
+            scheme = target.split("://", 1)[0]
+            return False, f"Prohibited scheme: {scheme}. Only HTTP/HTTPS permitted."
+    else:
+        target = f"http://{target}"
+
+    try:
+        parsed = urlparse(target)
+        if parsed.scheme not in ("http", "https"):
+            return False, f"Prohibited scheme: {parsed.scheme}. Only HTTP/HTTPS permitted."
+        hostname = (parsed.hostname or "").lower()
+        if not hostname:
+            return False, "Missing hostname in target URL."
+
+        blocked_hosts = {
+            "metadata.google.internal",
+            "169.254.169.254",
+            "instance-data",
+            "metadata",
+            "100.100.100.200",
+        }
+        if hostname in blocked_hosts:
+            return False, f"Access to cloud metadata '{hostname}' is strictly prohibited."
+
+        try:
+            ip = ipaddress.ip_address(hostname)
+            if ip.is_link_local:
+                return False, f"Access to link-local IP '{hostname}' (RFC 3927) is prohibited."
+            if ip.is_multicast:
+                return False, f"Access to multicast IP '{hostname}' is prohibited."
+            if ip.is_reserved:
+                return False, f"Access to reserved IP '{hostname}' is prohibited."
+        except ValueError:
+            pass
+        return True, ""
+    except Exception as e:
+        return False, f"Invalid URL: {str(e)}" 
 
 logger = logging.getLogger("trinetra.config_api")
 router = APIRouter(prefix="/api/config", tags=["configuration"])
@@ -101,6 +153,21 @@ CONFIG_SECTIONS = {
             "burst_z_threshold": {"attr": "TREND_BURST_Z", "type": "float", "label": "Burst Anomaly Z-Score", "min": 1.0, "max": 5.0, "step": 0.2, "default": 3.0},
             "macro_agglom_threshold": {"attr": "TREND_MACRO_THRESHOLD", "type": "float", "label": "Macro Agglomeration Cutoff", "min": 0.2, "max": 0.7, "step": 0.02, "default": 0.38},
             "groq_semaphore": {"attr": "GROQ_SEMAPHORE_LIMIT", "type": "int", "label": "Groq Max Parallel Calls", "min": 1, "max": 10, "step": 1, "default": 4},
+        }
+    },
+    "sentiment": {
+        "label": "3-Tier Multi-Dimensional Sentiment",
+        "description": "Cascading architecture: Tier 1 (Heuristics) -> Tier 2 (DeBERTa-v3) -> Tier 3 (Cognitive LLM).",
+        "fields": {
+            "tier_mode": {"attr": "SENTIMENT_TIER_MODE", "type": "str", "label": "Tier Routing Mode", "default": "HYBRID_3TIER"},
+            "deberta_model": {"attr": "DEBERTA_MODEL_NAME", "type": "str", "label": "DeBERTa Model Name", "default": "microsoft/deberta-v3-small"},
+            "deberta_device": {"attr": "DEBERTA_DEVICE", "type": "str", "label": "Inference Device (cuda/cpu)", "default": "cuda"},
+            "deberta_batch_size": {"attr": "DEBERTA_BATCH_SIZE", "type": "int", "label": "DeBERTa Batch Size", "min": 1, "max": 128, "default": 32},
+            "ambiguity_threshold": {"attr": "DEBERTA_AMBIGUITY_THRESHOLD", "type": "float", "label": "Tier 2 Ambiguity Threshold", "min": 0.05, "max": 0.5, "step": 0.05, "default": 0.25},
+            "always_evaluate_parents": {"attr": "DEBERTA_ALWAYS_EVALUATE_PARENTS", "type": "bool", "label": "Always Evaluate Parent Posts on Tier 2", "default": True},
+            "llm_enabled": {"attr": "LLM_SENTIMENT_ENABLED", "type": "bool", "label": "Enable Tier 3 LLM Reasoning", "default": True},
+            "conflict_delta": {"attr": "LLM_SENTIMENT_CONFLICT_DELTA", "type": "float", "label": "Tier 3 Conflict Delta (|T1 - T2|)", "min": 0.3, "max": 1.5, "step": 0.05, "default": 0.75},
+            "max_items_per_job": {"attr": "LLM_SENTIMENT_MAX_ITEMS_PER_JOB", "type": "int", "label": "Max LLM Invocations Per Job", "min": 5, "max": 100, "default": 25},
         }
     },
     "crawler": {
@@ -232,7 +299,7 @@ class ConfigUpdateRequest(BaseModel):
     values: Dict[str, Any]
 
 
-@router.patch("/{section}")
+@router.patch("/{section}", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def update_config_section(section: str, update: ConfigUpdateRequest):
     """Update configuration values for a section and persist to runtime_config.json."""
     if section not in CONFIG_SECTIONS:
@@ -278,6 +345,11 @@ async def update_config_section(section: str, update: ConfigUpdateRequest):
             value = bool(value)
         else:
             value = str(value).strip()
+            # Validate URL parameters against SSRF
+            if key in ("base_url", "fleet_url", "qdrant_url", "proxy_url"):
+                safe, reason = is_safe_connection_target(value)
+                if not safe:
+                    raise HTTPException(400, f"Unsafe target URL for '{key}': {reason}")
 
         overrides[section][key] = value
         if hasattr(config, field["attr"]):
@@ -289,7 +361,7 @@ async def update_config_section(section: str, update: ConfigUpdateRequest):
     return {"status": "saved", "section": section, "applied": applied}
 
 
-@router.post("/reset/{section}")
+@router.post("/reset/{section}", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def reset_config_section(section: str):
     """Reset a section to its .env defaults by deleting its overrides."""
     overrides = _load_overrides()
@@ -305,7 +377,7 @@ async def reset_config_section(section: str):
     return {"status": "reset", "section": section}
 
 
-@router.post("/restart-scheduler")
+@router.post("/restart-scheduler", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def restart_scheduler():
     """Restart APScheduler with updated intervals."""
     try:
@@ -322,7 +394,7 @@ async def restart_scheduler():
         raise HTTPException(500, f"Failed to restart scheduler: {str(e)}")
 
 
-@router.post("/test-connection/{service}")
+@router.post("/test-connection/{service}", dependencies=[Depends(require_role(UserRole.SUPERUSER, UserRole.ANALYST))])
 async def test_service_connection(service: str):
     """Live connectivity verification for core services."""
     import httpx
@@ -330,6 +402,9 @@ async def test_service_connection(service: str):
     service = service.lower().strip()
     try:
         if service == "llm":
+            safe, reason = is_safe_connection_target(config.LLM_BASE_URL)
+            if not safe:
+                return {"status": "error", "detail": f"Target blocked: {reason}"}
             async with httpx.AsyncClient(timeout=4.0) as client:
                 r = await client.get(f"{config.LLM_BASE_URL}/models")
                 if r.status_code == 200:
@@ -357,6 +432,9 @@ async def test_service_connection(service: str):
             return {"status": "connected", "detail": "PostgreSQL 16 connection established"}
 
         elif service == "qdrant":
+            safe, reason = is_safe_connection_target(config.QDRANT_URL)
+            if not safe:
+                return {"status": "error", "detail": f"Target blocked: {reason}"}
             async with httpx.AsyncClient(timeout=3.0) as client:
                 r = await client.get(f"{config.QDRANT_URL}/collections/{config.QDRANT_COLLECTION}")
                 if r.status_code == 200:
@@ -371,11 +449,24 @@ async def test_service_connection(service: str):
             return {"status": "connected", "stats": stats}
 
         elif service == "fleet":
+            safe, reason = is_safe_connection_target(config.OSAM_FLEET_URL)
+            if not safe:
+                return {"status": "error", "detail": f"Target blocked: {reason}"}
             async with httpx.AsyncClient(timeout=3.0) as client:
                 r = await client.get(f"{config.OSAM_FLEET_URL}/api/jobs")
                 if r.status_code == 200:
                     return {"status": "connected", "fleet_url": config.OSAM_FLEET_URL}
                 return {"status": "error", "code": r.status_code}
+
+        elif service in ("deberta", "deberta-v3", "transformer"):
+            from app.services.analysis.deberta_classifier import deberta_classifier
+            status = deberta_classifier.get_status()
+            test_res = deberta_classifier.classify_text("This breakthrough marks a revolutionary achievement for the platform.")
+            return {
+                "status": "connected" if test_res is not None else "standby",
+                "telemetry": status,
+                "benchmark_sample": test_res,
+            }
 
         else:
             raise HTTPException(400, f"Unsupported service for test: {service}")

@@ -28,8 +28,8 @@ import config
 logger = logging.getLogger("trinetra.master_trends")
 logger.setLevel(logging.INFO)
 
-# Coarse similarity threshold for umbrella grouping (0.38 allows related angles to merge)
-MACRO_AGGLOMERATION_THRESHOLD = 0.38
+# Coarse similarity threshold for umbrella grouping (>= 0.72 ensures only genuine sub-angles merge)
+MACRO_AGGLOMERATION_THRESHOLD = 0.72
 
 ENTITY_GROUPS = [
     {"iran", "tehran", "irgc", "pezeshkian", "strait", "hormuz", "bomber", "us-iran", "persian"},
@@ -49,17 +49,31 @@ ENTITY_GROUPS = [
 
 
 def _extract_clean_tokens(text: str) -> Set[str]:
-    """Extract lower-case alphabetic tokens stripped of emojis and punctuation."""
-    clean = re.sub(r"[^\w\s-]", " ", text.lower())
+    """Extract lower-case alphabetic tokens stripped of emojis, punctuation, and normalized from Indic scripts."""
+    try:
+        from app.services.analysis.indic_normalizer import normalize_indic_text
+        norm = normalize_indic_text(text)
+    except Exception:
+        norm = text
+    clean = re.sub(r"[^\w\s-]", " ", norm.lower())
     tokens = re.findall(r"\b[a-z0-9_\-]{3,20}\b", clean)
-    return set(tokens)
+    STOP_WORDS = {
+        "and", "the", "for", "with", "this", "that", "from", "today",
+        "live", "news", "breaking", "video", "watch", "report", "post",
+        "update", "after", "over", "into", "about", "hindi", "india",
+        "latest", "full", "highlights", "super", "viral", "world"
+    }
+    return {t for t in tokens if t not in STOP_WORDS and not t.isdigit()}
 
 
 def _entity_match(words_a: Set[str], words_b: Set[str]) -> bool:
-    """Check if two sets of words belong to the same core entity anchor group."""
+    """Check if two sets of words belong to the same core entity anchor group OR share 2+ key nouns."""
     for group in ENTITY_GROUPS:
         if len(words_a & group) >= 1 and len(words_b & group) >= 1:
             return True
+    shared = {w for w in (words_a & words_b) if len(w) >= 4}
+    if len(shared) >= 2:
+        return True
     return False
 
 
@@ -107,9 +121,11 @@ class MasterTrendSynthesizer:
             "- For politics: write balanced, factual political summaries\n"
             "- For finance: write market-aware intelligence summaries\n"
             "- For any other domain: write clear, objective news summaries\n\n"
-            f"These related posts are trending across social media:\n{input_text}\n\n"
+            "These related posts are trending across social media:\n{input_text}\n\n"
             "Synthesize into one authoritative Master Trend. Output JSON with:\n"
-            '- "master_headline": Concise headline (7-10 words) for the overall story/event.\n'
+            '- "master_headline": Concise headline (7-10 words) for the overall story/event. '
+            'CRITICAL: If the items describe separate people or unrelated events, DO NOT invent a fake umbrella narrative connecting them. '
+            'Focus the master headline strictly on the single most significant, highest-signal news event.\n'
             '- "executive_summary": 1-2 sentence summary explaining what is occurring and why it matters. '
             'Be specific — mention names, places, and stakes. Match the writing style to the domain.\n'
             '- "category": One of ["Tech & AI", "Geopolitics & Defense", "Markets & Finance", '
@@ -186,10 +202,11 @@ class MasterTrendSynthesizer:
         logger.info("[MasterSynthesizer] Synthesizing %d micro-clusters into Master Trends...", len(micro_trends))
         n = len(micro_trends)
 
-        # Ensure vectors are available
-        titles = [t.get("topic_name", "") for t in micro_trends]
+        # Ensure vectors are available with Indic phoneme normalization
+        from app.services.analysis.indic_normalizer import normalize_indic_text
+        normalized_titles = [normalize_indic_text(t.get("topic_name", "")) for t in micro_trends]
         embedder = self._get_embedder()
-        title_embeddings = embedder.encode(titles, normalize_embeddings=True)
+        title_embeddings = embedder.encode(normalized_titles, normalize_embeddings=True)
 
         # Precompute tokens
         cluster_tokens = [
@@ -211,14 +228,30 @@ class MasterTrendSynthesizer:
             bundle = [leader_idx]
             assigned[leader_idx] = True
 
+            leader_cat = micro_trends[leader_idx].get("category", "")
+
             for candidate_idx in sorted_indices:
                 if assigned[candidate_idx]:
                     continue
+                cand_cat = micro_trends[candidate_idx].get("category", "")
+
+                # Category boundary gate: never merge across different content domains
+                if leader_cat and cand_cat and leader_cat != cand_cat and "Global" not in (leader_cat, cand_cat):
+                    continue
+
                 sim = float(sim_matrix[leader_idx, candidate_idx])
                 shares_entity = _entity_match(cluster_tokens[leader_idx], cluster_tokens[candidate_idx])
 
-                # Match if close semantic similarity OR shared entity group with moderate similarity
-                if sim >= 0.40 or (shares_entity and sim >= 0.22):
+                # Anti-hallucination strict agglomeration gate:
+                # 1. Require shared core entity/key nouns + solid similarity (>= 0.65)
+                # 2. Or require near-identical paraphrasing (>= 0.85) if no shared entity
+                can_merge = False
+                if shares_entity and sim >= 0.65:
+                    can_merge = True
+                elif sim >= 0.85:
+                    can_merge = True
+
+                if can_merge:
                     bundle.append(candidate_idx)
                     assigned[candidate_idx] = True
 
@@ -234,9 +267,20 @@ class MasterTrendSynthesizer:
 
         master_trends = await asyncio.gather(*tasks, return_exceptions=False)
 
-        # Filter out None and sort by virality score
+        def _effective_live_heat(m: Dict[str, Any]) -> float:
+            """Prioritize active discussions with incoming velocity over dead historical clusters."""
+            if not m:
+                return 0.0
+            score = float(m.get("virality_score", 0))
+            vel = float(m.get("velocity_per_hour", 0.0))
+            if vel > 0:
+                return score + min(15.0, vel * 2.0)
+            # Severe penalty for stale/zero-velocity topics so breaking news rises to top
+            return score * 0.40
+
+        # Filter out None and sort by live heat then latest activity
         valid_masters = [m for m in master_trends if m]
-        valid_masters.sort(key=lambda x: (x.get("virality_score", 0), x.get("latest_activity_at", "")), reverse=True)
+        valid_masters.sort(key=lambda x: (_effective_live_heat(x), x.get("latest_activity_at", "")), reverse=True)
 
         logger.info("[MasterSynthesizer] Completed Master Trend synthesis. Formed %d master trends.", len(valid_masters))
         return valid_masters
@@ -290,7 +334,10 @@ class MasterTrendSynthesizer:
         total_velocity = round(sum(s.get("velocity_per_hour", 0.0) for s in sub_items), 1)
         total_mentions = sum(s.get("mention_count", 1) for s in sub_items)
 
-        if len(all_platforms) >= 2 and len(sub_items) >= 2 and combined_virality >= 65:
+        if total_velocity == 0.0:
+            master_trajectory = "SUBSIDING"
+            trajectory_desc = "Activity cooling down. No new incoming signals in recent monitoring window."
+        elif len(all_platforms) >= 2 and len(sub_items) >= 2 and combined_virality >= 65 and total_velocity >= 1.0:
             master_trajectory = "VIRAL_SURGE"
             trajectory_desc = f"Multi-platform breakout spanning {len(sub_items)} sub-angles across {len(all_platforms)} social channels."
         else:
@@ -361,15 +408,32 @@ class MasterTrendSynthesizer:
         if sub_has_india:
             is_india_bundle = True
 
+        # Extract distinct non-redundant observations (remove titles matching the master headline)
+        distinct_observations = [
+            t for t in all_titles
+            if t and t.strip().lower() != master_headline.strip().lower()
+        ]
+
+        accel = 0.0 if total_velocity == 0.0 else round(float(primary.get("acceleration_factor", 1.0)), 2)
+        burst_z = 0.0 if total_velocity == 0.0 else round(float(primary.get("burst_z_score", 0.0)), 2)
+
         return {
             "trend_id": master_id,
             "topic_name": master_headline,
+            "title": master_headline,
             "executive_summary": executive_summary,
+            "summary": executive_summary,
             "category": category,
             "virality_score": combined_virality,
+            "momentum_score": combined_virality,
+            "score": combined_virality,
             "velocity_per_hour": total_velocity,
-            "acceleration_factor": primary.get("acceleration_factor", 1.2),
-            "burst_z_score": primary.get("burst_z_score", 1.5),
+            "velocity_score": total_velocity,
+            "velocity": total_velocity,
+            "growth_rate": total_velocity,
+            "acceleration_factor": accel,
+            "momentum": accel,
+            "burst_z_score": burst_z,
             "trajectory": master_trajectory,
             "trajectory_description": trajectory_desc,
             "sentiment_score": primary.get("sentiment_score", 0.0),
@@ -383,7 +447,8 @@ class MasterTrendSynthesizer:
             "first_detected_at": primary.get("first_detected_at"),
             "latest_activity_at": primary.get("latest_activity_at"),
             "chronological_milestones": chronology,
-            "sample_titles": all_titles[:6],
+            "sample_titles": distinct_observations[:6],
+            "related_observations": distinct_observations[:6],
             "primary_urls": all_urls[:4],
             "suggested_scrape_target": primary.get("suggested_scrape_target") or master_headline[:50],
             "peak_prediction": primary.get("peak_prediction", {}),

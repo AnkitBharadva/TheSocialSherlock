@@ -81,7 +81,11 @@ async def get_user_by_username(db: AsyncSession, username: str) -> Optional[User
 
 async def get_user_by_id(db: AsyncSession, user_id: str) -> Optional[User]:
     from uuid import UUID
-    result = await db.execute(select(User).where(User.id == UUID(user_id)))
+    try:
+        parsed_id = UUID(str(user_id))
+    except (ValueError, TypeError, AttributeError):
+        return None
+    result = await db.execute(select(User).where(User.id == parsed_id))
     return result.scalar_one_or_none()
 
 

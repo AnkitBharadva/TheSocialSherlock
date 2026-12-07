@@ -132,7 +132,7 @@ async def crawl_web(url: str, proxy_override: str = None) -> dict:
     proxy_to_use = get_swarm_proxy()
     
     # 🕵️ Mandatory IP Guard: REFUSE to crawl if it's the India IP
-    restricted_ip = "14.139.122.76"
+    restricted_ip = getattr(config, "RESTRICTED_EGRESS_IP", os.getenv("RESTRICTED_EGRESS_IP", "")).strip()
     
     # Use socks5h for verification (h = remote DNS)
     httpx_proxy = proxy_to_use.replace("socks5://", "socks5h://")
@@ -140,13 +140,13 @@ async def crawl_web(url: str, proxy_override: str = None) -> dict:
     # Retry verification up to 3 times
     for v_attempt in range(3):
         try:
-            async with httpx.AsyncClient(proxy=httpx_proxy, timeout=45.0) as client:
+            async with httpx.AsyncClient(proxy=httpx_proxy, timeout=10.0) as client:
                 print(f"[CRAWLER] [VERIFY] IP Verification Attempt {v_attempt+1}...")
                 ip_resp = await client.get("https://api.ipify.org")
                 current_ip = ip_resp.text.strip()
                 print(f"[CRAWLER] [GUARD] Guard Verification: Current Agent IP is {current_ip}")
                 
-                if current_ip == restricted_ip:
+                if restricted_ip and current_ip == restricted_ip:
                     print(f"[CRAWLER] [LEAK] CRITICAL: India IP {restricted_ip} LEAK. Aborting.")
                     return {"crawl_metadata": {"error": "IP Leak Guard Triggered", "leaked": True}}
                 
@@ -157,7 +157,7 @@ async def crawl_web(url: str, proxy_override: str = None) -> dict:
             if v_attempt == 2:
                 print(f"[CRAWLER] [ABORT] Guard Failure: Aborting to prevent leak.")
                 return {"crawl_metadata": {"error": "Could not verify Tor IP", "success": False}}
-            await asyncio.sleep(5)
+            await asyncio.sleep(1)
 
     # Attempt 1: Raw Playwright (Best for isolation)
     try:

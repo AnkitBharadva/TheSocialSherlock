@@ -104,9 +104,9 @@ def check_and_start_docker():
         if res.returncode == 0:
             compose_file = BASE_DIR / "sandbox" / "docker-compose.yml"
             if compose_file.exists():
-                print("  [+] Docker is running. Starting PostgreSQL & Qdrant containers...")
-                subprocess.run(["docker", "compose", "-f", str(compose_file), "up", "-d"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-                print("  [✓] PostgreSQL (5436) and Qdrant (6333) online.")
+                print("  [+] Docker is running. Starting PostgreSQL & Qdrant containers...", flush=True)
+                subprocess.run(["docker", "compose", "-f", str(compose_file), "up", "-d"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10)
+                print("  [✓] PostgreSQL (5436) and Qdrant (6333) online.", flush=True)
         else:
             print("  [!] Docker Desktop daemon not active. System will use resilient in-memory mode + JSON backup.")
     except Exception:
@@ -122,16 +122,15 @@ def kill_existing_port(port: int):
             pass
         return
     try:
-        cmd = f'netstat -ano | findstr ":{port} "'
-        out = subprocess.check_output(cmd, shell=True, text=True, stderr=subprocess.DEVNULL)
-        pids = set()
-        for line in out.strip().split("\n"):
-            parts = line.strip().split()
-            if len(parts) >= 5 and "LISTENING" in line:
-                pids.add(parts[-1])
-        for pid in pids:
-            if pid and pid != "0":
-                subprocess.run(f"taskkill /F /PID {pid}", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        import psutil
+        for conn in psutil.net_connections(kind='inet'):
+            if conn.laddr and conn.laddr.port == port and conn.pid:
+                try:
+                    p = psutil.Process(conn.pid)
+                    p.kill()
+                except Exception:
+                    pass
+        time.sleep(0.5)
     except Exception:
         pass
 
@@ -144,9 +143,9 @@ def stream_logs(proc, name):
                 break
             text = line.decode("utf-8", errors="replace").rstrip()
             if text:
-                # Filter noise
-                if "GET /api/" in text or "Uvicorn running" in text or "ready in" in text or "TrendEngine" in text or "Ingestion" in text:
-                    print(f"[{name}] {text}")
+                # Print key logs and errors
+                if any(k in text for k in ["GET /api/", "Uvicorn running", "ready in", "TrendEngine", "Ingestion", "Error", "ERROR", "Exception", "Traceback", "failed", "WARN", "Starting"]):
+                    print(f"[{name}] {text}", flush=True)
     except Exception:
         pass
 

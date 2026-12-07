@@ -53,8 +53,8 @@ def _clean_text_snippet(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
-def _search_google_rss_dork(dork_query: str, max_results: int = 6) -> List[Dict[str, Any]]:
-    """Fast, unblocked targeted search via Google RSS endpoint."""
+async def _search_google_rss_dork(dork_query: str, max_results: int = 6) -> List[Dict[str, Any]]:
+    """Fast, non-blocking targeted search via Google RSS endpoint."""
     encoded = urllib.parse.quote(dork_query)
     url = f"https://news.google.com/rss/search?q={encoded}&hl=en-IN&gl=IN&ceid=IN:en"
     headers = {
@@ -62,8 +62,8 @@ def _search_google_rss_dork(dork_query: str, max_results: int = 6) -> List[Dict[
     }
     items = []
     try:
-        with httpx.Client(headers=headers, timeout=8.0, follow_redirects=True) as client:
-            resp = client.get(url)
+        async with httpx.AsyncClient(headers=headers, timeout=8.0, follow_redirects=True) as client:
+            resp = await client.get(url)
             if resp.status_code == 200:
                 root = ET.fromstring(resp.text)
                 for it in root.findall(".//item")[:max_results]:
@@ -106,7 +106,7 @@ class InstagramAuthenticatedScraper:
 
         # 1. Targeted dork search (guaranteed unblocked high-relevance news/carousel posts)
         try:
-            dork_items = _search_google_rss_dork(f'site:instagram.com "{query}"', max_results=max_posts)
+            dork_items = await _search_google_rss_dork(f'site:instagram.com "{query}"', max_results=max_posts)
             for item in dork_items:
                 title = item["title"]
                 clean_title = re.sub(r'\s*-\s*instagram\.com$', '', title, flags=re.IGNORECASE).strip()
@@ -335,7 +335,7 @@ class InstagramAuthenticatedScraper:
                 if len(posts) >= max_posts:
                     break
                 try:
-                    dork_items = _search_google_rss_dork(dq, max_results=max_posts)
+                    dork_items = await _search_google_rss_dork(dq, max_results=max_posts)
                     for item in dork_items:
                         title = item["title"]
                         clean_title = re.sub(r'\s*-\s*instagram\.com$', '', title, flags=re.IGNORECASE).strip()
@@ -381,9 +381,9 @@ class XAuthenticatedScraper:
 
         # 1. Targeted dork search (guaranteed unblocked, authentic tweets and investigative commentary)
         try:
-            dork_items = _search_google_rss_dork(f'site:x.com "{query}"', max_results=max_tweets)
+            dork_items = await _search_google_rss_dork(f'site:x.com "{query}"', max_results=max_tweets)
             if not dork_items:
-                dork_items = _search_google_rss_dork(f'site:twitter.com "{query}"', max_results=max_tweets)
+                dork_items = await _search_google_rss_dork(f'site:twitter.com "{query}"', max_results=max_tweets)
 
             for item in dork_items:
                 title = item["title"]
@@ -528,7 +528,7 @@ class XAuthenticatedScraper:
             if len(posts) >= max_tweets:
                 break
             try:
-                dork_items = _search_google_rss_dork(dq, max_results=max_tweets)
+                dork_items = await _search_google_rss_dork(dq, max_results=max_tweets)
                 for item in dork_items:
                     title = item["title"]
                     clean_title = re.sub(r'\s*-\s*(?:x\.com|twitter\.com)$', '', title, flags=re.IGNORECASE).strip()

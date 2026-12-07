@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../api';
 import {
   FiSettings,
@@ -20,39 +20,39 @@ import {
   FiHardDrive,
   FiRefreshCw
 } from 'react-icons/fi';
+import PageHeader from './ui/PageHeader';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
+import { useMachine } from '../machines/core';
+import { configMachine } from '../machines/configMachine';
 
 const SECTION_ICONS = {
-  llm: <FiCpu size={16} />,
-  groq: <FiZap size={16} />,
-  database: <FiDatabase size={16} />,
-  scheduler: <FiClock size={16} />,
-  trends: <FiTrendingUp size={16} />,
-  crawler: <FiGlobe size={16} />,
-  credentials: <FiKey size={16} />,
-  fleet: <FiRadio size={16} />,
+  llm: <FiCpu size={15} />,
+  groq: <FiZap size={15} />,
+  database: <FiDatabase size={15} />,
+  scheduler: <FiClock size={15} />,
+  trends: <FiTrendingUp size={15} />,
+  crawler: <FiGlobe size={15} />,
+  credentials: <FiKey size={15} />,
+  fleet: <FiRadio size={15} />,
 };
 
+function sanitizeSectionLabel(secId, rawLabel = '') {
+  if (secId === 'groq' || rawLabel.toLowerCase().includes('groq')) {
+    return 'Fast Inference Engine';
+  }
+  return rawLabel;
+}
+
 export default function ConfigurationPanel() {
-  const [configData, setConfigData] = useState(null);
-  const [activeSection, setActiveSection] = useState('llm');
-  const [editedValues, setEditedValues] = useState({});
-  const [revealedSecrets, setRevealedSecrets] = useState({});
-  const [saving, setSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState(null);
-  const [errorMsg, setErrorMsg] = useState(null);
+  const machine = useMachine(configMachine, {
+    id: 'system-configuration',
+  });
+  const { context, state, send } = machine;
 
-  // Connection Test States
-  const [testingService, setTestingService] = useState({});
-  const [testResults, setTestResults] = useState({});
-
-  // System Resource Telemetry
-  const [systemInfo, setSystemInfo] = useState(null);
-
-  const loadConfig = async () => {
+  const loadConfig = useCallback(async () => {
     try {
       const data = await api.getConfig();
-      setConfigData(data);
-      // Initialize edit buffers
       const initialEdits = {};
       Object.entries(data).forEach(([secId, sec]) => {
         initialEdits[secId] = {};
@@ -60,256 +60,253 @@ export default function ConfigurationPanel() {
           initialEdits[secId][fKey] = fMeta.value;
         });
       });
-      setEditedValues(initialEdits);
+      send('CONFIG_LOADED', { configData: data, initialEdits });
     } catch (err) {
-      setErrorMsg(`Failed to load configuration: ${err.message}`);
+      send('CONFIG_ERROR', { error: `Failed to load configuration: ${err.message}` });
     }
-  };
+  }, [send]);
 
-  const loadSystemInfo = async () => {
+  const loadSystemInfo = useCallback(async () => {
     try {
       const info = await api.getSystemInfo();
-      setSystemInfo(info);
+      send('UPDATE_SYSTEM_INFO', { info });
     } catch {}
-  };
+  }, [send]);
 
   useEffect(() => {
     loadConfig();
     loadSystemInfo();
-    const timer = setInterval(loadSystemInfo, 8000);
+    const timer = setInterval(loadSystemInfo, 10000);
     return () => clearInterval(timer);
-  }, []);
+  }, [loadConfig, loadSystemInfo]);
 
   const handleFieldChange = (sectionId, fieldKey, val) => {
-    setEditedValues(prev => ({
-      ...prev,
-      [sectionId]: {
-        ...prev[sectionId],
-        [fieldKey]: val
-      }
-    }));
+    send('EDIT_FIELD', { sectionId, fieldKey, val });
   };
 
   const toggleRevealSecret = (key) => {
-    setRevealedSecrets(prev => ({ ...prev, [key]: !prev[key] }));
+    send('TOGGLE_SECRET', { key });
   };
 
   const handleSaveSection = async (sectionId) => {
-    setSaving(true);
-    setErrorMsg(null);
-    setSaveSuccess(null);
+    send('START_SAVE');
     try {
-      const sectionEdits = editedValues[sectionId] || {};
-      const res = await api.updateConfig(sectionId, sectionEdits);
-      setSaveSuccess(`Section "${configData[sectionId]?.label}" saved and applied.`);
+      const sectionEdits = context.editedValues[sectionId] || {};
+      await api.updateConfig(sectionId, sectionEdits);
+      const displayLabel = sanitizeSectionLabel(sectionId, context.configData[sectionId]?.label);
+      send('SAVE_SUCCESS', {
+        message: `Section "${displayLabel}" saved and applied.`,
+      });
       await loadConfig();
-      setTimeout(() => setSaveSuccess(null), 4000);
     } catch (err) {
-      setErrorMsg(`Save failed: ${err.message}`);
-    } finally {
-      setSaving(false);
+      send('SAVE_ERROR', { error: `Save failed: ${err.message}` });
     }
   };
 
   const handleResetSection = async (sectionId) => {
-    if (!window.confirm(`Reset "${configData[sectionId]?.label}" to default environment values?`)) return;
+    const displayLabel = sanitizeSectionLabel(sectionId, context.configData[sectionId]?.label);
     try {
       await api.resetConfig(sectionId);
       await loadConfig();
-      setSaveSuccess(`Reset "${configData[sectionId]?.label}" to .env defaults.`);
-      setTimeout(() => setSaveSuccess(null), 3000);
+      send('SAVE_SUCCESS', { message: `Reset "${displayLabel}" to defaults.` });
     } catch (err) {
-      setErrorMsg(`Reset failed: ${err.message}`);
+      send('SAVE_ERROR', { error: `Reset failed: ${err.message}` });
     }
   };
 
   const handleTestService = async (serviceName) => {
-    setTestingService(prev => ({ ...prev, [serviceName]: true }));
+    send('TEST_SERVICE_START', { service: serviceName });
     try {
       const res = await api.testConnection(serviceName);
-      setTestResults(prev => ({ ...prev, [serviceName]: res }));
+      send('TEST_SERVICE_RESULT', { service: serviceName, result: res });
     } catch (err) {
-      setTestResults(prev => ({ ...prev, [serviceName]: { status: 'error', error: err.message } }));
-    } finally {
-      setTestingService(prev => ({ ...prev, [serviceName]: false }));
+      send('TEST_SERVICE_RESULT', { service: serviceName, result: { status: 'error', error: err.message } });
     }
   };
 
   const handleRestartScheduler = async () => {
     try {
       const res = await api.restartScheduler();
-      alert(`Scheduler restarted with ${res.crawl_interval_min}m crawl interval.`);
+      send('SAVE_SUCCESS', { message: `Scheduler restarted with ${res.crawl_interval_min}m interval.` });
     } catch (err) {
-      alert(`Restart failed: ${err.message}`);
+      send('SAVE_ERROR', { error: `Restart failed: ${err.message}` });
     }
   };
 
-  if (!configData) {
+  if (!context.configData) {
     return (
-      <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8' }}>
-        <FiRefreshCw className="spin" size={28} style={{ marginBottom: 12 }} />
-        <div>Loading system configuration matrix...</div>
+      <div
+        style={{ padding: '24px 32px', color: 'var(--text-primary)', maxWidth: 1600, margin: '0 auto' }}
+        {...machine.bindProps()}
+      >
+        <PageHeader
+          title="System Configuration"
+          subtitle="Runtime parameters, service connections, thresholds and model providers"
+        />
+        {state === 'error' ? (
+          <div style={{
+            padding: '20px',
+            background: 'rgba(205, 66, 70, 0.08)',
+            border: '1px solid var(--critical)',
+            borderRadius: 'var(--radius-md)',
+            marginTop: 20,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 12,
+            alignItems: 'flex-start',
+          }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, color: 'var(--critical)', fontWeight: 600 }}>
+              <FiAlertTriangle size={18} />
+              <span>{context.errorMsg || 'Failed to load system configuration'}</span>
+            </div>
+            <p style={{ margin: 0, fontSize: 13, color: 'var(--text-secondary)' }}>
+              Configuration service is unreachable or returned an error. Verify that the backend server is operational.
+            </p>
+            <Button variant="primary" size="sm" onClick={() => { send('RETRY'); loadConfig(); }}>
+              <FiRefreshCw size={12} style={{ marginRight: 6 }} /> Retry loading configuration
+            </Button>
+          </div>
+        ) : (
+          <div style={{ padding: 60, textAlign: 'center', color: 'var(--text-muted)' }}>
+            <FiRefreshCw className="spin" size={24} style={{ marginBottom: 12 }} />
+            <div style={{ fontSize: 13 }}>Loading system configuration matrix...</div>
+          </div>
+        )}
       </div>
     );
   }
 
-  const currentSection = configData[activeSection];
+  const currentSection = context.configData[context.activeSection];
   const fields = currentSection?.fields || {};
+  const currentSectionLabel = sanitizeSectionLabel(context.activeSection, currentSection?.label);
+  const currentSectionDesc = (currentSection?.description || '').replace(/groq/gi, 'high-speed inference');
+  const isSaving = state === 'saving';
 
   return (
-    <div style={{ padding: '24px 32px', color: '#f8fafc', maxWidth: 1600, margin: '0 auto' }}>
-      {/* Top Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FiSettings color="#38bdf8" /> Unified System Configuration Control
-          </h1>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Expose and dynamically configure every model, threshold, API secret, and scheduler cadence in real time without restart.
-          </p>
-        </div>
+    <div
+      style={{ padding: '24px 32px', color: 'var(--text-primary)', maxWidth: 1600, margin: '0 auto' }}
+      {...machine.bindProps({
+        'data-active-section': context.activeSection,
+        'data-dirty': context.isDirty ? 'true' : 'false',
+      })}
+    >
+      {/* Canonical PageHeader */}
+      <PageHeader
+        title="System Configuration"
+        subtitle="Runtime parameters, service connections, thresholds and model providers"
+        actions={
+          <div style={{ display: 'flex', gap: 8 }}>
+            {context.activeSection === 'scheduler' && (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={handleRestartScheduler}
+              >
+                <FiRefreshCw size={12} style={{ marginRight: 6 }} /> Restart scheduler
+              </Button>
+            )}
 
-        <div style={{ display: 'flex', gap: 10 }}>
-          {activeSection === 'scheduler' && (
-            <button
-              onClick={handleRestartScheduler}
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 6,
-                padding: '8px 14px',
-                borderRadius: 8,
-                background: 'rgba(56, 189, 248, 0.15)',
-                border: '1px solid rgba(56, 189, 248, 0.3)',
-                color: '#38bdf8',
-                fontWeight: 600,
-                fontSize: 13,
-                cursor: 'pointer'
-              }}
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => handleResetSection(context.activeSection)}
             >
-              <FiRefreshCw size={13} /> Restart Scheduler Now
-            </button>
-          )}
+              <FiRotateCcw size={12} style={{ marginRight: 6 }} /> Reset section
+            </Button>
 
-          <button
-            onClick={() => handleResetSection(activeSection)}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 14px',
-              borderRadius: 8,
-              background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              color: '#cbd5e1',
-              fontWeight: 600,
-              fontSize: 13,
-              cursor: 'pointer'
-            }}
-          >
-            <FiRotateCcw size={13} /> Reset to Defaults
-          </button>
-
-          <button
-            onClick={() => handleSaveSection(activeSection)}
-            disabled={saving}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 20px',
-              borderRadius: 8,
-              background: 'linear-gradient(135deg, #1f6cc6, #38bdf8)',
-              border: 'none',
-              color: '#fff',
-              fontWeight: 700,
-              fontSize: 13,
-              cursor: saving ? 'not-allowed' : 'pointer',
-              boxShadow: '0 4px 14px rgba(31, 108, 198, 0.4)'
-            }}
-          >
-            <FiSave size={14} />
-            <span>{saving ? 'Saving...' : 'Save & Apply'}</span>
-          </button>
-        </div>
-      </div>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => handleSaveSection(context.activeSection)}
+              disabled={isSaving}
+            >
+              <FiSave size={12} style={{ marginRight: 6 }} />
+              {isSaving ? 'Applying...' : 'Save & Apply'}
+            </Button>
+          </div>
+        }
+      />
 
       {/* Notifications */}
-      {saveSuccess && (
+      {context.saveSuccess && (
         <div style={{
-          padding: '10px 16px',
-          borderRadius: 8,
-          background: 'rgba(16, 185, 129, 0.15)',
-          border: '1px solid rgba(16, 185, 129, 0.3)',
-          color: '#10b981',
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-sm)',
+          background: 'rgba(35, 133, 81, 0.1)',
+          border: '1px solid var(--ok)',
+          color: 'var(--ok)',
           marginBottom: 16,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          fontSize: 13
+          fontSize: 12
         }}>
-          <FiCheckCircle size={15} />
-          <span>{saveSuccess}</span>
+          <FiCheckCircle size={14} />
+          <span>{context.saveSuccess}</span>
         </div>
       )}
 
-      {errorMsg && (
+      {context.errorMsg && (
         <div style={{
-          padding: '10px 16px',
-          borderRadius: 8,
-          background: 'rgba(239, 68, 68, 0.15)',
-          border: '1px solid rgba(239, 68, 68, 0.3)',
-          color: '#ef4444',
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-sm)',
+          background: 'rgba(205, 66, 70, 0.1)',
+          border: '1px solid var(--critical)',
+          color: 'var(--critical)',
           marginBottom: 16,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
-          fontSize: 13
+          fontSize: 12
         }}>
-          <FiAlertTriangle size={15} />
-          <span>{errorMsg}</span>
+          <FiAlertTriangle size={14} />
+          <span>{context.errorMsg}</span>
         </div>
       )}
 
-      {/* Main Two-Column Layout */}
-      <div style={{ display: 'grid', gridTemplateColumns: '260px 1fr', gap: 24, marginBottom: 24 }}>
-        {/* Left Section Navigation Tabs */}
+      {/* Two-Column Layout */}
+      <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr', gap: 20, marginBottom: 20 }}>
+        {/* Left Section Navigation */}
         <div style={{
-          background: 'rgba(15, 20, 34, 0.78)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 12,
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: 8,
           height: 'fit-content'
         }}>
-          <div style={{ fontSize: 11, fontWeight: 700, color: '#64748b', textTransform: 'uppercase', padding: '6px 12px 10px' }}>
+          <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.06em', padding: '8px 10px 6px' }}>
             Configuration Matrix
           </div>
-          {Object.entries(configData).map(([secId, sec]) => {
-            const isAct = activeSection === secId;
+          {Object.entries(context.configData).map(([secId, sec]) => {
+            const isAct = context.activeSection === secId;
+            const displayLabel = sanitizeSectionLabel(secId, sec.label);
             return (
               <button
                 key={secId}
-                onClick={() => setActiveSection(secId)}
+                onClick={() => send('SELECT_SECTION', { sectionId: secId })}
                 style={{
                   width: '100%',
                   display: 'flex',
                   alignItems: 'center',
                   gap: 10,
-                  padding: '10px 14px',
-                  borderRadius: 8,
+                  padding: '8px 12px',
+                  borderRadius: 'var(--radius-sm)',
                   border: 'none',
-                  background: isAct ? 'rgba(56, 189, 248, 0.15)' : 'transparent',
-                  color: isAct ? '#38bdf8' : '#94a3b8',
-                  fontWeight: isAct ? 700 : 500,
-                  fontSize: 13,
+                  background: isAct ? 'var(--accent-tint)' : 'transparent',
+                  borderLeft: isAct ? '2px solid var(--accent)' : '2px solid transparent',
+                  color: isAct ? 'var(--text-primary)' : 'var(--text-secondary)',
+                  fontWeight: isAct ? 600 : 400,
+                  fontSize: 12,
                   cursor: 'pointer',
                   textAlign: 'left',
                   transition: 'all 0.15s',
                   marginBottom: 2
                 }}
               >
-                <span>{SECTION_ICONS[secId] || <FiSettings size={15} />}</span>
-                <span>{sec.label}</span>
+                <span style={{ color: isAct ? 'var(--accent)' : 'var(--text-muted)' }}>
+                  {SECTION_ICONS[secId] || <FiSettings size={14} />}
+                </span>
+                <span>{displayLabel}</span>
               </button>
             );
           })}
@@ -317,59 +314,52 @@ export default function ConfigurationPanel() {
 
         {/* Right Active Section Form */}
         <div style={{
-          background: 'rgba(15, 20, 34, 0.78)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 24
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: 20
         }}>
-          {/* Section Header */}
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 20, paddingBottom: 16, borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
+          {/* Section Header with Test Button */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: 16, paddingBottom: 12, borderBottom: '1px solid var(--border)' }}>
             <div>
-              <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, display: 'flex', alignItems: 'center', gap: 8 }}>
-                {SECTION_ICONS[activeSection]} {currentSection?.label}
+              <h2 style={{ margin: 0, fontSize: 15, fontWeight: 600, display: 'flex', alignItems: 'center', gap: 8, color: 'var(--text-primary)' }}>
+                {SECTION_ICONS[context.activeSection]} {currentSectionLabel}
               </h2>
-              {currentSection?.description && (
-                <p style={{ margin: '6px 0 0', color: '#94a3b8', fontSize: 13 }}>
-                  {currentSection.description}
+              {currentSectionDesc && (
+                <p style={{ margin: '4px 0 0', color: 'var(--text-secondary)', fontSize: 12 }}>
+                  {currentSectionDesc}
                 </p>
               )}
             </div>
 
-            {/* Test Connection Button if section is a testable service */}
-            {['llm', 'groq', 'database', 'fleet'].includes(activeSection) && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => handleTestService(activeSection === 'database' ? 'postgresql' : activeSection)}
-                  disabled={testingService[activeSection]}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    gap: 6,
-                    padding: '7px 12px',
-                    borderRadius: 6,
-                    background: 'rgba(56, 189, 248, 0.1)',
-                    border: '1px solid rgba(56, 189, 248, 0.3)',
-                    color: '#38bdf8',
-                    fontSize: 12,
-                    fontWeight: 600,
-                    cursor: testingService[activeSection] ? 'not-allowed' : 'pointer'
-                  }}
+            {/* Test Connection Button */}
+            {['llm', 'groq', 'database', 'fleet'].includes(context.activeSection) && (
+              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-end', gap: 6 }}>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => handleTestService(context.activeSection === 'database' ? 'postgresql' : context.activeSection)}
+                  disabled={context.testingService[context.activeSection === 'database' ? 'postgresql' : context.activeSection]}
                 >
-                  <FiActivity size={13} className={testingService[activeSection] ? 'spin' : ''} />
-                  <span>{testingService[activeSection] ? 'Testing Connection...' : 'Test Connection'}</span>
-                </button>
+                  <FiActivity size={12} className={context.testingService[context.activeSection === 'database' ? 'postgresql' : context.activeSection] ? 'spin' : ''} style={{ marginRight: 6 }} />
+                  {context.testingService[context.activeSection === 'database' ? 'postgresql' : context.activeSection] ? 'Testing...' : 'Test connection'}
+                </Button>
 
-                {testResults[activeSection === 'database' ? 'postgresql' : activeSection] && (
-                  <div style={{
-                    marginTop: 6,
-                    fontSize: 11,
-                    textAlign: 'right',
-                    color: testResults[activeSection === 'database' ? 'postgresql' : activeSection].status === 'connected' ? '#10b981' : '#ef4444'
-                  }}>
-                    {testResults[activeSection === 'database' ? 'postgresql' : activeSection].status === 'connected'
-                      ? `✓ Connected (${testResults[activeSection === 'database' ? 'postgresql' : activeSection].latency_ms || 0}ms)`
-                      : `✗ Error: ${testResults[activeSection === 'database' ? 'postgresql' : activeSection].detail || 'Offline'}`}
+                {context.testResults[context.activeSection === 'database' ? 'postgresql' : context.activeSection] && (
+                  <div>
+                    {context.testResults[context.activeSection === 'database' ? 'postgresql' : context.activeSection].status === 'connected' ? (
+                      <Chip
+                        variant="status"
+                        status="ok"
+                        label={`Connected (${context.testResults[context.activeSection === 'database' ? 'postgresql' : context.activeSection].latency_ms || 0}ms)`}
+                      />
+                    ) : (
+                      <Chip
+                        variant="status"
+                        status="critical"
+                        label={`Error: ${context.testResults[context.activeSection === 'database' ? 'postgresql' : context.activeSection].detail || 'Offline'}`}
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -377,42 +367,42 @@ export default function ConfigurationPanel() {
           </div>
 
           {/* Form Fields */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: 20 }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: 16 }}>
             {Object.entries(fields).map(([fieldKey, fieldMeta]) => {
-              const currentValue = editedValues[activeSection]?.[fieldKey] !== undefined
-                ? editedValues[activeSection][fieldKey]
+              const currentValue = context.editedValues[context.activeSection]?.[fieldKey] !== undefined
+                ? context.editedValues[context.activeSection][fieldKey]
                 : fieldMeta.value;
               const isSecret = fieldMeta.type === 'secret';
               const isReadOnly = fieldMeta.type === 'readonly';
-              const isRevealed = revealedSecrets[`${activeSection}_${fieldKey}`];
+              const isRevealed = context.revealedSecrets[`${context.activeSection}_${fieldKey}`];
+              const sanitizedFieldLabel = (fieldMeta.label || '').replace(/groq/gi, 'Inference');
 
               return (
-                <div key={fieldKey} style={{ display: 'flex', flexDirection: 'column' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-                    <label style={{ fontSize: 13, fontWeight: 600, color: '#e2e8f0' }}>
-                      {fieldMeta.label}
+                <div key={fieldKey} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <label style={{ fontSize: 12, fontWeight: 500, color: 'var(--text-secondary)' }}>
+                      {sanitizedFieldLabel}
                     </label>
                     {fieldMeta.is_overridden && (
-                      <span style={{ fontSize: 10, color: '#f59e0b', background: 'rgba(245, 158, 11, 0.1)', padding: '2px 6px', borderRadius: 4 }}>
-                        OVERRIDDEN
-                      </span>
+                      <Chip variant="status" status="warning" label="Overridden" />
                     )}
                   </div>
 
                   {fieldMeta.type === 'bool' ? (
-                    <label style={{ display: 'flex', alignItems: 'center', gap: 10, cursor: 'pointer', marginTop: 4 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginTop: 4 }}>
                       <input
                         type="checkbox"
                         checked={Boolean(currentValue)}
-                        onChange={e => handleFieldChange(activeSection, fieldKey, e.target.checked)}
+                        onChange={e => handleFieldChange(context.activeSection, fieldKey, e.target.checked)}
+                        style={{ accentColor: 'var(--accent)' }}
                       />
-                      <span style={{ fontSize: 13, color: '#cbd5e1' }}>Enabled</span>
+                      <span style={{ fontSize: 12, color: 'var(--text-primary)' }}>Enabled</span>
                     </label>
                   ) : fieldMeta.min !== undefined && fieldMeta.max !== undefined && (fieldMeta.type === 'float' || fieldMeta.type === 'int') ? (
-                    <div>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4 }}>
-                        <span style={{ fontSize: 11, color: '#94a3b8' }}>Range: {fieldMeta.min} — {fieldMeta.max}</span>
-                        <strong style={{ fontSize: 13, color: '#38bdf8' }}>{currentValue}</strong>
+                    <div style={{ background: 'var(--bg-surface-2)', padding: '8px 10px', borderRadius: 'var(--radius-sm)', border: '1px solid var(--border)' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 4, fontSize: 11 }}>
+                        <span style={{ color: 'var(--text-muted)' }}>Min {fieldMeta.min} · Max {fieldMeta.max}</span>
+                        <span style={{ color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', fontWeight: 600 }}>{currentValue}</span>
                       </div>
                       <input
                         type="range"
@@ -420,8 +410,8 @@ export default function ConfigurationPanel() {
                         max={fieldMeta.max}
                         step={fieldMeta.step || 1}
                         value={currentValue ?? fieldMeta.min}
-                        onChange={e => handleFieldChange(activeSection, fieldKey, fieldMeta.type === 'int' ? Number(e.target.value) : parseFloat(e.target.value))}
-                        style={{ width: '100%' }}
+                        onChange={e => handleFieldChange(context.activeSection, fieldKey, fieldMeta.type === 'int' ? Number(e.target.value) : parseFloat(e.target.value))}
+                        style={{ width: '100%', accentColor: 'var(--accent)' }}
                       />
                     </div>
                   ) : (
@@ -430,35 +420,37 @@ export default function ConfigurationPanel() {
                         type={isSecret && !isRevealed ? 'password' : 'text'}
                         readOnly={isReadOnly}
                         value={currentValue ?? ''}
-                        onChange={e => handleFieldChange(activeSection, fieldKey, e.target.value)}
+                        onChange={e => handleFieldChange(context.activeSection, fieldKey, e.target.value)}
                         style={{
                           width: '100%',
                           boxSizing: 'border-box',
-                          padding: '10px 12px',
-                          paddingRight: isSecret ? 36 : 12,
-                          borderRadius: 8,
-                          background: isReadOnly ? 'rgba(0,0,0,0.3)' : 'rgba(10, 14, 26, 0.8)',
-                          border: isReadOnly ? '1px dashed rgba(255,255,255,0.1)' : '1px solid rgba(255,255,255,0.1)',
-                          color: isReadOnly ? '#94a3b8' : '#fff',
-                          fontSize: 13,
-                          fontFamily: isSecret ? 'monospace' : 'inherit'
+                          padding: '7px 10px',
+                          paddingRight: isSecret ? 34 : 10,
+                          borderRadius: 'var(--radius-sm)',
+                          background: isReadOnly ? 'var(--bg-app)' : 'var(--bg-surface-2)',
+                          border: isReadOnly ? '1px dashed var(--border)' : '1px solid var(--border-strong)',
+                          color: isReadOnly ? 'var(--text-muted)' : 'var(--text-primary)',
+                          fontSize: 12,
+                          fontFamily: isSecret || fieldKey.includes('url') || fieldKey.includes('model') ? 'var(--font-mono)' : 'inherit',
+                          outline: 'none'
                         }}
                       />
                       {isSecret && (
                         <button
                           type="button"
-                          onClick={() => toggleRevealSecret(`${activeSection}_${fieldKey}`)}
+                          onClick={() => toggleRevealSecret(`${context.activeSection}_${fieldKey}`)}
                           style={{
                             position: 'absolute',
                             right: 8,
-                            top: 10,
+                            top: 8,
                             background: 'none',
                             border: 'none',
-                            color: '#64748b',
+                            color: 'var(--text-muted)',
                             cursor: 'pointer'
                           }}
+                          title={isRevealed ? 'Hide secret' : 'Show secret'}
                         >
-                          {isRevealed ? <FiEyeOff size={15} /> : <FiEye size={15} />}
+                          {isRevealed ? <FiEyeOff size={14} /> : <FiEye size={14} />}
                         </button>
                       )}
                     </div>
@@ -470,59 +462,59 @@ export default function ConfigurationPanel() {
         </div>
       </div>
 
-      {/* System Hardware & Resource Telemetry Card */}
-      {systemInfo && (
+      {/* System Hardware & Resource Telemetry */}
+      {context.systemInfo && (
         <div style={{
-          background: 'rgba(15, 20, 34, 0.78)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 20
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          padding: 16
         }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16 }}>
-            <FiHardDrive color="#38bdf8" />
-            <h3 style={{ fontSize: 14, fontWeight: 700, margin: 0, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-              Host Machine Hardware & Telemetry
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
+            <FiHardDrive size={14} style={{ color: 'var(--accent)' }} />
+            <h3 style={{ fontSize: 11, fontWeight: 600, margin: 0, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--text-muted)' }}>
+              Host Hardware & Runtime Telemetry
             </h3>
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16 }}>
             <div>
-              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>CPU UTILIZATION</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>
-                {systemInfo.cpu_percent}%
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>CPU UTILIZATION</div>
+              <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                {context.systemInfo.cpu_percent}%
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                {systemInfo.cpu_count} Logical Cores
-              </div>
-            </div>
-
-            <div>
-              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>SYSTEM RAM (MEMORY)</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#10b981', marginTop: 2 }}>
-                {systemInfo.memory?.used_gb} / {systemInfo.memory?.total_gb} GB
-              </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                {systemInfo.memory?.percent}% Consumed
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {context.systemInfo.cpu_count} logical cores
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>PRIMARY DISK STORAGE</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>
-                {systemInfo.disk?.free_gb} GB Free
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>SYSTEM RAM</div>
+              <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                {context.systemInfo.memory?.used_gb} / {context.systemInfo.memory?.total_gb} GB
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2 }}>
-                {systemInfo.disk?.total_gb} GB Total
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {context.systemInfo.memory?.percent}% consumed
               </div>
             </div>
 
             <div>
-              <div style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>ENVIRONMENT RUNTIME</div>
-              <div style={{ fontSize: 20, fontWeight: 800, color: '#ec4899', marginTop: 2 }}>
-                Python {systemInfo.python_version}
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>DISK STORAGE</div>
+              <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                {context.systemInfo.disk?.free_gb} GB free
               </div>
-              <div style={{ fontSize: 11, color: '#94a3b8', marginTop: 2, textTransform: 'capitalize' }}>
-                OS: {systemInfo.os}
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)' }}>
+                {context.systemInfo.disk?.total_gb} GB total
+              </div>
+            </div>
+
+            <div>
+              <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>ENVIRONMENT RUNTIME</div>
+              <div style={{ fontSize: 18, fontWeight: 600, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', marginTop: 2 }}>
+                Python {context.systemInfo.python_version}
+              </div>
+              <div style={{ fontSize: 11, color: 'var(--text-secondary)', textTransform: 'capitalize' }}>
+                OS: {context.systemInfo.os}
               </div>
             </div>
           </div>

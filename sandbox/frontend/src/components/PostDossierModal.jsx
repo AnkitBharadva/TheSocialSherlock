@@ -24,6 +24,7 @@ import {
   FiMaximize2
 } from 'react-icons/fi';
 import { api } from '../api';
+import Inspector from './ui/Inspector';
 
 function formatTimestamp(isoStr) {
   if (!isoStr) return '—';
@@ -129,6 +130,13 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
     };
   }, [postId, initialPost]);
 
+    // Default to content if no comments available
+  useEffect(() => {
+    if (data && (!data.comments || data.comments.length === 0) && activeTab === 'thread') {
+      setActiveTab('content');
+    }
+  }, [data]);
+
   const post = data?.post || initialPost || {};
   const comments = data?.comments || [];
   const likers = data?.likers || [];
@@ -190,421 +198,144 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
   };
 
   return (
-    <div className="vault-modal-overlay" onClick={onClose} style={{ zIndex: 100000 }}>
+    <Inspector
+      isOpen={Boolean(postId || initialPost)}
+      onClose={onClose}
+      width="560px"
+      title="Post Intelligence Dossier"
+      subtitle={`@${post.author_handle || 'anonymous'} · ${post.platform || 'OSINT'}`}
+      headerActions={
+        <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+          {post.post_url && (
+            <a
+              href={post.post_url}
+              target="_blank"
+              rel="noreferrer"
+              className="ui-btn ui-btn-ghost ui-btn-sm"
+              style={{ textDecoration: 'none' }}
+              title="Open direct URL"
+            >
+              <span>Open URL</span>
+              <FiExternalLink size={11} />
+            </a>
+          )}
+          {onOpenOsam && (
+            <button
+              type="button"
+              onClick={() => onOpenOsam(post.author_handle, post.platform)}
+              className="ui-btn ui-btn-secondary ui-btn-sm"
+              title="Deep Scrape Account & Likers"
+            >
+              <FiZap size={12} />
+              <span>Scrape</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={copyDossierJson}
+            className="ui-btn ui-btn-ghost ui-btn-sm"
+            title="Copy dossier JSON payload"
+          >
+            {copied ? <FiCheck size={12} color="var(--success)" /> : <FiCopy size={12} />}
+            <span>{copied ? 'Copied' : 'JSON'}</span>
+          </button>
+        </div>
+      }
+    >
+      {/* Metric Quick Bar */}
       <div
-        className="vault-modal-card"
-        onClick={(e) => e.stopPropagation()}
         style={{
-          maxWidth: '920px',
-          width: '95vw',
-          maxHeight: '90vh',
-          display: 'flex',
-          flexDirection: 'column',
-          backgroundColor: '#0a0f1d',
-          border: '1px solid rgba(31, 108, 198, 0.45)',
-          boxShadow: '0 25px 70px rgba(0, 0, 0, 0.8), 0 0 40px rgba(31, 108, 198, 0.25)',
+          display: 'grid',
+          gridTemplateColumns: 'repeat(4, 1fr)',
+          borderBottom: '1px solid var(--border)',
+          backgroundColor: 'var(--bg-surface-2)',
         }}
       >
-        {/* Modal Header */}
-        <div
-          className="modal-header"
-          style={{
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            padding: '16px 22px',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-            background: 'rgba(15, 22, 38, 0.85)',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
-            <div
-              style={{
-                width: '40px',
-                height: '40px',
-                borderRadius: '8px',
-                backgroundColor: 'rgba(31, 108, 198, 0.15)',
-                border: '1px solid rgba(31, 108, 198, 0.4)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontSize: '18px',
-                fontWeight: 800,
-                color: '#38bdf8',
-                fontFamily: 'var(--font-mono)',
-              }}
-            >
-              {(post.platform || 'S')[0].toUpperCase()}
-            </div>
-            <div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                <span
-                  style={{
-                    backgroundColor: 'rgba(56, 189, 248, 0.15)',
-                    color: '#38bdf8',
-                    border: '1px solid rgba(56, 189, 248, 0.35)',
-                    padding: '2px 8px',
-                    borderRadius: '4px',
-                    fontSize: '10px',
-                    fontWeight: 700,
-                    fontFamily: 'var(--font-mono)',
-                    textTransform: 'uppercase',
-                  }}
-                >
-                  {post.platform || 'OSINT'}
-                </span>
-                <span style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc' }}>
-                  POST INTELLIGENCE DOSSIER
-                </span>
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginTop: '3px' }}>
-                <a
-                  href={getPlatformProfileUrl(post.platform, post.author_handle)}
-                  target="_blank"
-                  rel="noreferrer"
-                  style={{
-                    fontSize: '12px',
-                    color: '#38bdf8',
-                    fontFamily: 'var(--font-mono)',
-                    fontWeight: 600,
-                    textDecoration: 'none',
-                    display: 'inline-flex',
-                    alignItems: 'center',
-                    gap: '4px',
-                  }}
-                >
-                  @{post.author_handle || 'anonymous'}
-                  <FiExternalLink size={10} />
-                </a>
-                <span style={{ color: '#64748b', fontSize: '11px' }}>•</span>
-                <span style={{ fontSize: '11px', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
-                  ID: <code style={{ color: '#cbd5e1' }}>{post.post_id || post.id?.slice(0, 12)}</code>
-                </span>
-              </div>
-            </div>
-          </div>
-
-          {/* Action Tools */}
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {post.post_url && (
-              <a
-                href={post.post_url}
-                target="_blank"
-                rel="noreferrer"
-                style={{
-                  backgroundColor: 'rgba(56, 189, 248, 0.12)',
-                  border: '1px solid rgba(56, 189, 248, 0.35)',
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  color: '#38bdf8',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 700,
-                  textDecoration: 'none',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '4px',
-                }}
-              >
-                <span>OPEN URL</span>
-                <FiExternalLink size={11} />
-              </a>
-            )}
-
-            {onOpenOsam && (
-              <button
-                type="button"
-                onClick={() => onOpenOsam(post.author_handle, post.platform)}
-                style={{
-                  backgroundColor: 'rgba(245, 158, 11, 0.18)',
-                  border: '1px solid rgba(245, 158, 11, 0.55)',
-                  padding: '5px 10px',
-                  borderRadius: '6px',
-                  color: '#fbbf24',
-                  fontSize: '11px',
-                  fontFamily: 'var(--font-mono)',
-                  fontWeight: 700,
-                  cursor: 'pointer',
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  gap: '5px',
-                }}
-                title="Deep Scrape Account & Likers with Osam"
-              >
-                <FiZap size={12} color="#fbbf24" />
-                <span>OSAM SCRAPE</span>
-              </button>
-            )}
-
-            <button
-              type="button"
-              onClick={copyDossierJson}
-              style={{
-                backgroundColor: 'rgba(255, 255, 255, 0.05)',
-                border: '1px solid rgba(255, 255, 255, 0.12)',
-                padding: '5px 9px',
-                borderRadius: '6px',
-                color: copied ? '#44f343' : '#b0d1c6',
-                cursor: 'pointer',
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '4px',
-                fontSize: '11px',
-                fontFamily: 'var(--font-mono)',
-              }}
-              title="Copy dossier JSON payload"
-            >
-              {copied ? <FiCheck size={12} /> : <FiCopy size={12} />}
-              <span>{copied ? 'COPIED' : 'JSON'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onClose}
-              style={{
-                background: 'transparent',
-                border: 'none',
-                color: '#94a3b8',
-                cursor: 'pointer',
-                padding: '6px',
-                borderRadius: '6px',
-                display: 'flex',
-                alignItems: 'center',
-              }}
-            >
-              <FiX size={18} />
-            </button>
+        <div style={{ padding: '8px 12px', borderRight: '1px solid var(--border)' }}>
+          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>Likes</div>
+          <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+            {likesCount.toLocaleString()}
           </div>
         </div>
-
-        {/* Global Metric Quick Bar */}
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(4, 1fr)',
-            gap: '1px',
-            backgroundColor: 'rgba(255, 255, 255, 0.05)',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-          }}
-        >
-          <div style={{ backgroundColor: '#0d1322', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ color: '#ec4899', backgroundColor: 'rgba(236, 72, 153, 0.12)', padding: '7px', borderRadius: '6px' }}>
-              <FiHeart size={16} />
-            </div>
-            <div>
-              <div style={{ fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Likes / Likers</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                {likesCount.toLocaleString()}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ backgroundColor: '#0d1322', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ color: '#38bdf8', backgroundColor: 'rgba(56, 189, 248, 0.12)', padding: '7px', borderRadius: '6px' }}>
-              <FiMessageSquare size={16} />
-            </div>
-            <div>
-              <div style={{ fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Comments Thread</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                {commentsCount.toLocaleString()}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ backgroundColor: '#0d1322', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ color: '#44f343', backgroundColor: 'rgba(68, 243, 67, 0.12)', padding: '7px', borderRadius: '6px' }}>
-              <FiShare2 size={16} />
-            </div>
-            <div>
-              <div style={{ fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Shares / Retweets</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                {sharesCount.toLocaleString()}
-              </div>
-            </div>
-          </div>
-
-          <div style={{ backgroundColor: '#0d1322', padding: '10px 16px', display: 'flex', alignItems: 'center', gap: '10px' }}>
-            <div style={{ color: '#f19d19', backgroundColor: 'rgba(241, 157, 25, 0.12)', padding: '7px', borderRadius: '6px' }}>
-              <FiEye size={16} />
-            </div>
-            <div>
-              <div style={{ fontSize: '10px', color: '#94a3b8', fontFamily: 'var(--font-mono)', textTransform: 'uppercase' }}>Views / Reach</div>
-              <div style={{ fontSize: '15px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                {viewsCount > 0 ? viewsCount.toLocaleString() : '—'}
-              </div>
-            </div>
+        <div style={{ padding: '8px 12px', borderRight: '1px solid var(--border)' }}>
+          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>Comments</div>
+          <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+            {commentsCount.toLocaleString()}
           </div>
         </div>
-
-        {/* Modal Navigation Tabs */}
-        <div
-          style={{
-            display: 'flex',
-            borderBottom: '1px solid rgba(255, 255, 255, 0.08)',
-            backgroundColor: 'rgba(10, 14, 25, 0.95)',
-            padding: '0 16px',
-            gap: '8px',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setActiveTab('thread')}
-            style={{
-              padding: '12px 16px',
-              backgroundColor: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === 'thread' ? '2.5px solid #38bdf8' : '2.5px solid transparent',
-              color: activeTab === 'thread' ? '#38bdf8' : '#94a3b8',
-              fontWeight: 700,
-              fontSize: '12px',
-              fontFamily: 'var(--font-mono)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiMessageSquare size={13} />
-            <span>FULL COMMENT THREAD</span>
-            <span
-              style={{
-                backgroundColor: activeTab === 'thread' ? 'rgba(56, 189, 248, 0.2)' : 'rgba(255, 255, 255, 0.07)',
-                padding: '1px 6px',
-                borderRadius: '10px',
-                fontSize: '10px',
-              }}
-            >
-              {comments.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('likers')}
-            style={{
-              padding: '12px 16px',
-              backgroundColor: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === 'likers' ? '2.5px solid #ec4899' : '2.5px solid transparent',
-              color: activeTab === 'likers' ? '#ec4899' : '#94a3b8',
-              fontWeight: 700,
-              fontSize: '12px',
-              fontFamily: 'var(--font-mono)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiHeart size={13} />
-            <span>LIKERS &amp; ENGAGERS</span>
-            <span
-              style={{
-                backgroundColor: activeTab === 'likers' ? 'rgba(236, 72, 153, 0.2)' : 'rgba(255, 255, 255, 0.07)',
-                padding: '1px 6px',
-                borderRadius: '10px',
-                fontSize: '10px',
-              }}
-            >
-              {likesCount > 0 ? likesCount : engagers.length}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('content')}
-            style={{
-              padding: '12px 16px',
-              backgroundColor: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === 'content' ? '2.5px solid #44f343' : '2.5px solid transparent',
-              color: activeTab === 'content' ? '#44f343' : '#94a3b8',
-              fontWeight: 700,
-              fontSize: '12px',
-              fontFamily: 'var(--font-mono)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiImage size={13} />
-            <span>POST CONTENT &amp; MEDIA</span>
-            {post.media_assets?.length > 0 && (
-              <span
-                style={{
-                  backgroundColor: 'rgba(68, 243, 67, 0.2)',
-                  color: '#44f343',
-                  padding: '1px 6px',
-                  borderRadius: '10px',
-                  fontSize: '10px',
-                }}
-              >
-                {post.media_assets.length} MEDIA
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('multimodal')}
-            style={{
-              padding: '12px 16px',
-              backgroundColor: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === 'multimodal' ? '2.5px solid #c084fc' : '2.5px solid transparent',
-              color: activeTab === 'multimodal' ? '#c084fc' : '#94a3b8',
-              fontWeight: 700,
-              fontSize: '12px',
-              fontFamily: 'var(--font-mono)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiZap size={13} color={activeTab === 'multimodal' ? '#c084fc' : '#94a3b8'} />
-            <span>MULTIMODAL INTELLIGENCE</span>
-            {(post.visual_analysis || post.ocr_text || post.audio_transcript) && (
-              <span
-                style={{
-                  backgroundColor: 'rgba(192, 132, 252, 0.2)',
-                  color: '#c084fc',
-                  padding: '1px 6px',
-                  borderRadius: '10px',
-                  fontSize: '10px',
-                }}
-              >
-                QWEN3-VL
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('raw')}
-            style={{
-              padding: '12px 16px',
-              backgroundColor: 'transparent',
-              border: 'none',
-              borderBottom: activeTab === 'raw' ? '2.5px solid #f19d19' : '2.5px solid transparent',
-              color: activeTab === 'raw' ? '#f19d19' : '#94a3b8',
-              fontWeight: 700,
-              fontSize: '12px',
-              fontFamily: 'var(--font-mono)',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: '6px',
-            }}
-          >
-            <FiBarChart2 size={13} />
-            <span>RAW SCRAPED PAYLOAD</span>
-          </button>
+        <div style={{ padding: '8px 12px', borderRight: '1px solid var(--border)' }}>
+          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>Shares</div>
+          <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+            {sharesCount.toLocaleString()}
+          </div>
         </div>
+        <div style={{ padding: '8px 12px' }}>
+          <div style={{ fontSize: '10px', textTransform: 'uppercase', letterSpacing: '0.04em', color: 'var(--text-secondary)' }}>Reach</div>
+          <div style={{ fontSize: '15px', fontWeight: 700, color: 'var(--text-primary)', fontVariantNumeric: 'tabular-nums' }}>
+            {viewsCount > 0 ? viewsCount.toLocaleString() : '—'}
+          </div>
+        </div>
+      </div>
 
-        {/* Modal Scrollable Body */}
-        <div style={{ padding: '20px 24px', overflowY: 'auto', flex: 1, backgroundColor: '#070a13' }}>
+      {/* Navigation Tabs */}
+      <div
+        style={{
+          display: 'flex',
+          borderBottom: '1px solid var(--border)',
+          backgroundColor: 'var(--bg-surface)',
+          padding: '0 8px',
+          gap: '4px',
+          overflowX: 'auto',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('thread')}
+          className={`ui-tab-item ${activeTab === 'thread' ? 'active' : ''}`}
+        >
+          <FiMessageSquare size={12} />
+          <span>Discussion</span>
+          <span className="ui-tab-count">{comments.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('likers')}
+          className={`ui-tab-item ${activeTab === 'likers' ? 'active' : ''}`}
+        >
+          <FiHeart size={12} />
+          <span>Engagers</span>
+          <span className="ui-tab-count">{likesCount > 0 ? likesCount : engagers.length}</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('content')}
+          className={`ui-tab-item ${activeTab === 'content' ? 'active' : ''}`}
+        >
+          <FiImage size={12} />
+          <span>Content & Media</span>
+          {post.media_assets?.length > 0 && (
+            <span className="ui-tab-count">{post.media_assets.length}</span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('multimodal')}
+          className={`ui-tab-item ${activeTab === 'multimodal' ? 'active' : ''}`}
+        >
+          <FiZap size={12} />
+          <span>Analysis</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('raw')}
+          className={`ui-tab-item ${activeTab === 'raw' ? 'active' : ''}`}
+        >
+          <FiBarChart2 size={12} />
+          <span>Raw data</span>
+        </button>
+      </div>
+
+      <div style={{ padding: "16px", overflowY: "auto", flex: 1 }}>
           {loading && !data ? (
             <div style={{ padding: '40px', textAlign: 'center', color: '#94a3b8', fontFamily: 'var(--font-mono)' }}>
               <div className="vault-spinner" style={{ margin: '0 auto 16px' }} />
@@ -782,7 +513,7 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
                         fontWeight: 700,
                       }}
                     >
-                      ⚡ Ingest Entire Comment Thread via Osam
+                      Ingest full comment thread
                     </button>
                   )}
                 </div>
@@ -1525,7 +1256,7 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
                     </div>
                     <div>
                       <div style={{ fontSize: '13px', fontWeight: 800, color: '#f8fafc', fontFamily: 'var(--font-mono)' }}>
-                        TRINETRA-SENTINEL MULTIMODAL PERCEPTION
+                        SOCIAL SHERLOCK MULTIMODAL PERCEPTION
                       </div>
                       <div style={{ fontSize: '11px', color: '#cbd5e1' }}>
                         Qwen/Qwen3-VL-4B-Instruct (4-Bit NF4) &amp; nvidia/nemotron-3.5-asr-streaming-0.6b
@@ -1811,7 +1542,6 @@ export default function PostDossierModal({ postId, initialPost, onClose, onOpenO
             </div>
           </div>
         )}
-      </div>
-    </div>
+    </Inspector>
   );
 }

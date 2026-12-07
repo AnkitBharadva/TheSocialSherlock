@@ -16,6 +16,7 @@ from typing import List, Tuple, Optional, Set
 import feedparser
 import httpx
 from bs4 import BeautifulSoup
+from app.services.analysis.indic_normalizer import normalize_indic_text, transliterate_devanagari
 
 logger = logging.getLogger("trinetra.ingestion")
 logger.setLevel(logging.INFO)
@@ -180,7 +181,7 @@ async def fetch_google_trends() -> List[RawSignal]:
                         platform="google_trends",
                         source=label,
                         title=title,
-                        text=f"{title} - Trending Google Search Query in {label}",
+                        text=title,
                         url=f"https://www.google.com/search?q={urllib.parse.quote(title)}",
                         timestamp=dt,
                         author="Google Search Index",
@@ -273,11 +274,12 @@ async def fetch_news_wires() -> List[RawSignal]:
                         else (source_obj or "News Wire")
                     )
 
+                    summary = _clean_html(entry.get("summary", "")).strip()
                     signals.append(RawSignal(
                         platform="press",
                         source=label,
                         title=title,
-                        text=f"{title} - {label} reporting from {source_name}",
+                        text=f"{title}. {summary}" if summary else title,
                         url=link,
                         timestamp=dt,
                         author=str(source_name),
@@ -380,10 +382,8 @@ async def fetch_x_trending() -> List[RawSignal]:
                             pass
 
                     clean_name = name.lstrip("#")
-                    context_desc = f"{name} is actively trending on X in {region}"
-                    if count_str:
-                        context_desc += f" with {count_str} posts"
-                    context_desc += f". Discussion and breaking commentary around {clean_name}."
+                    norm_name = normalize_indic_text(clean_name)
+                    context_desc = f"{norm_name} ({region})"
 
                     signals.append(RawSignal(
                         platform="x",
@@ -648,7 +648,7 @@ async def fetch_youtube_trending() -> List[RawSignal]:
                         platform="youtube",
                         source=f"YouTube ({query_name})",
                         title=clean_t[:85],
-                        text=f"{clean_t} - Trending on YouTube video network",
+                        text=clean_t,
                         url=video_url,
                         timestamp=now,
                         author="YouTube Broadcast",
@@ -685,7 +685,9 @@ async def fetch_all_sources() -> List[RawSignal]:
         if isinstance(result, BaseException):
             logger.warning("[Ingestion] %s failed: %s", name, result)
         elif isinstance(result, list):
-            all_signals.extend(result)
+            for sig in result:
+                sig.text = normalize_indic_text(sig.text)
+                all_signals.append(sig)
             logger.info("[Ingestion] %s: %d signals", name, len(result))
 
     active = sum(1 for r in results if isinstance(r, list) and r)

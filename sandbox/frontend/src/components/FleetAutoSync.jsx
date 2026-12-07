@@ -9,10 +9,13 @@ import {
   FiAlertTriangle,
   FiSliders,
   FiTerminal,
-  FiSearch,
-  FiToggleLeft,
-  FiToggleRight
+  FiSearch
 } from 'react-icons/fi';
+import PageHeader from './ui/PageHeader';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
+import DataTable from './ui/DataTable';
+import { EmptyState } from './ui/States';
 
 export default function FleetAutoSync() {
   const [engineStatus, setEngineStatus] = useState({ running: false, next_scan: null });
@@ -20,6 +23,7 @@ export default function FleetAutoSync() {
   const [loading, setLoading] = useState(true);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterDueOnly, setFilterDueOnly] = useState(false);
+  const [feedback, setFeedback] = useState(null);
 
   // Global Config Form State
   const [defaultInterval, setDefaultInterval] = useState('4h');
@@ -31,6 +35,11 @@ export default function FleetAutoSync() {
   // Terminal
   const [logs, setLogs] = useState([]);
   const terminalRef = useRef(null);
+
+  const showFeedback = (type, message) => {
+    setFeedback({ type, message });
+    setTimeout(() => setFeedback(null), 4000);
+  };
 
   const loadStatus = async () => {
     try {
@@ -57,7 +66,7 @@ export default function FleetAutoSync() {
     const timer = setInterval(() => {
       loadStatus();
       loadTargets();
-    }, 5000);
+    }, 6000);
     return () => clearInterval(timer);
   }, []);
 
@@ -94,30 +103,33 @@ export default function FleetAutoSync() {
     try {
       if (engineStatus.running) {
         await api.fleetAutoSyncStop();
+        showFeedback('info', 'Autonomous auto-sync engine paused.');
       } else {
         await api.fleetAutoSyncStart();
+        showFeedback('success', 'Autonomous auto-sync engine activated.');
       }
       await loadStatus();
     } catch (err) {
-      alert(`Toggle failed: ${err.message}`);
+      showFeedback('error', `Toggle failed: ${err.message}`);
     }
   };
 
-  const handleToggleTarget = async (targetKey) => {
+  const handleToggleTarget = async (targetKey, currentlyEnabled) => {
     try {
       await api.fleetAutoSyncToggle(targetKey);
+      showFeedback('success', `${currentlyEnabled ? 'Disabled' : 'Enabled'} auto-sync for ${targetKey}`);
       await loadTargets();
     } catch (err) {
-      alert(`Failed to toggle target: ${err.message}`);
+      showFeedback('error', `Failed to toggle target: ${err.message}`);
     }
   };
 
   const handleScanNow = async (targetKey) => {
     try {
       await api.fleetAutoSyncScanNow(targetKey);
-      alert(`Immediate scan scheduled for ${targetKey}`);
+      showFeedback('success', `Immediate delta scan dispatched for ${targetKey}`);
     } catch (err) {
-      alert(`Scan now failed: ${err.message}`);
+      showFeedback('error', `Scan now failed: ${err.message}`);
     }
   };
 
@@ -131,9 +143,9 @@ export default function FleetAutoSync() {
         concurrency: Number(concurrency),
         pacing
       });
-      alert('Auto-Sync safeguards updated successfully.');
+      showFeedback('success', 'Auto-sync safeguards and schedule updated successfully.');
     } catch (err) {
-      alert(`Save failed: ${err.message}`);
+      showFeedback('error', `Save failed: ${err.message}`);
     } finally {
       setSavingConfig(false);
     }
@@ -146,92 +158,160 @@ export default function FleetAutoSync() {
     return matchSearch;
   });
 
+  const targetColumns = [
+    {
+      key: 'target',
+      label: 'Target',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+          {row.target}
+        </span>
+      )
+    },
+    {
+      key: 'platform',
+      label: 'Platform',
+      sortable: true,
+      render: (row) => (
+        <span style={{ textTransform: 'capitalize', color: 'var(--text-secondary)' }}>
+          {row.platform}
+        </span>
+      )
+    },
+    {
+      key: 'interval',
+      label: 'Cadence',
+      render: (row) => (
+        <span style={{ fontFamily: 'var(--font-mono)', fontSize: 11, color: 'var(--text-muted)' }}>
+          {row.interval || '4h'}
+        </span>
+      )
+    },
+    {
+      key: 'last_scanned',
+      label: 'Last Scanned',
+      sortable: true,
+      render: (row) => (
+        <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+          {row.last_scanned || 'Never'}
+        </span>
+      )
+    },
+    {
+      key: 'status',
+      label: 'Status',
+      render: (row) => {
+        const isEnabled = row.enabled !== false;
+        if (!isEnabled) {
+          return <Chip variant="status" status="neutral" label="Disabled" />;
+        }
+        if (row.is_due) {
+          return <Chip variant="status" status="warning" label="Due for sync" />;
+        }
+        return <Chip variant="status" status="ok" label="Up-to-date" />;
+      }
+    },
+    {
+      key: 'actions',
+      label: '',
+      align: 'right',
+      render: (row) => {
+        const isEnabled = row.enabled !== false;
+        const key = row.key || `${row.platform}:${row.target}`;
+        return (
+          <div style={{ display: 'inline-flex', gap: 6 }}>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => handleScanNow(key)}
+            >
+              Scan now
+            </Button>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => handleToggleTarget(key, isEnabled)}
+              style={{ color: isEnabled ? 'var(--critical)' : 'var(--ok)' }}
+            >
+              {isEnabled ? 'Disable' : 'Enable'}
+            </Button>
+          </div>
+        );
+      }
+    }
+  ];
+
   return (
-    <div style={{ padding: '24px 32px', color: '#f8fafc', maxWidth: 1600, margin: '0 auto' }}>
-      {/* Top Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20 }}>
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-            <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-              <FiRefreshCw color="#38bdf8" /> Osam Autonomous Auto-Sync Engine
-            </h1>
-            <span style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '4px 10px',
-              borderRadius: 20,
-              fontSize: 12,
-              fontWeight: 700,
-              background: engineStatus.running ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.15)',
-              color: engineStatus.running ? '#10b981' : '#ef4444',
-              border: `1px solid ${engineStatus.running ? 'rgba(16, 185, 129, 0.3)' : 'rgba(239, 68, 68, 0.3)'}`
-            }}>
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: engineStatus.running ? '#10b981' : '#ef4444' }}></span>
-              {engineStatus.running ? 'DAEMON RUNNING' : 'DAEMON STOPPED'}
-            </span>
-          </div>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Continuous background delta synchronization, incremental post harvesting, and comment thread tracking.
-          </p>
+    <div
+      style={{ padding: '24px 32px', color: 'var(--text-primary)', maxWidth: 1600, margin: '0 auto' }}
+      data-machine="fleet-auto-sync"
+      data-state={engineStatus.running ? 'running' : 'stopped'}
+    >
+      {/* Canonical PageHeader */}
+      <PageHeader
+        title="Auto-Sync"
+        subtitle="Continuous background delta synchronization, incremental post harvesting, and comment thread tracking"
+        badge={
+          <Chip
+            variant="status"
+            status={engineStatus.running ? 'ok' : 'neutral'}
+            label={engineStatus.running ? 'Daemon active' : 'Daemon paused'}
+          />
+        }
+        actions={
+          <Button
+            variant={engineStatus.running ? 'danger' : 'primary'}
+            size="sm"
+            onClick={handleToggleEngine}
+          >
+            {engineStatus.running ? (
+              <><FiSquare size={12} style={{ marginRight: 6 }} /> Pause daemon</>
+            ) : (
+              <><FiPlay size={12} style={{ marginRight: 6 }} /> Start daemon</>
+            )}
+          </Button>
+        }
+      />
+
+      {/* Feedback Toast Banner */}
+      {feedback && (
+        <div style={{
+          padding: '10px 14px',
+          borderRadius: 'var(--radius-sm)',
+          marginBottom: 16,
+          display: 'flex',
+          alignItems: 'center',
+          gap: 10,
+          background: feedback.type === 'error' ? 'var(--critical-tint)' : feedback.type === 'success' ? 'rgba(34, 197, 94, 0.1)' : 'rgba(56, 189, 248, 0.1)',
+          border: `1px solid ${feedback.type === 'error' ? 'var(--critical)' : feedback.type === 'success' ? 'rgba(34, 197, 94, 0.4)' : 'rgba(56, 189, 248, 0.4)'}`,
+          color: feedback.type === 'error' ? 'var(--critical)' : feedback.type === 'success' ? '#4ade80' : 'var(--accent-blue)',
+          fontSize: 12
+        }}>
+          {feedback.type === 'error' ? <FiAlertTriangle size={15} /> : <FiCheckCircle size={15} />}
+          <span>{feedback.message}</span>
         </div>
+      )}
 
-        <button
-          onClick={handleToggleEngine}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '10px 20px',
-            borderRadius: 8,
-            background: engineStatus.running ? 'rgba(239, 68, 68, 0.2)' : 'linear-gradient(135deg, #10b981, #059669)',
-            border: `1px solid ${engineStatus.running ? 'rgba(239, 68, 68, 0.4)' : '#10b981'}`,
-            color: '#fff',
-            fontWeight: 700,
-            fontSize: 13,
-            cursor: 'pointer'
-          }}
-        >
-          {engineStatus.running ? <><FiSquare size={14} /> Pause Auto-Sync Engine</> : <><FiPlay size={14} /> Start Autonomous Engine</>}
-        </button>
-      </div>
-
-      {/* KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4, 1fr)', gap: 16, marginBottom: 20 }}>
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Monitored Targets</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{targets.length}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Due for Sync</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>
-            {targets.filter(t => t.is_due).length}
-          </div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Default Cadence</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#10b981', marginTop: 2 }}>{defaultInterval}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Active Window</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#ec4899', marginTop: 2 }}>{activeWindowDays} Days</div>
-        </div>
-      </div>
-
-      {/* Main Grid: Targets Catalog (Left) + Global Config & Terminal (Right) */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 440px', gap: 20 }}>
+      {/* Main Grid: Catalog Table (Left) + Schedule Editor & Log (Right) */}
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 420px', gap: 20 }}>
         {/* Targets Catalog Table */}
         <div style={{
-          background: 'rgba(15, 20, 34, 0.78)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: 18
+          background: 'var(--bg-surface)',
+          border: '1px solid var(--border)',
+          borderRadius: 'var(--radius-md)',
+          overflow: 'hidden'
         }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <h3 style={{ fontSize: 15, fontWeight: 700, margin: 0 }}>
+          <div style={{
+            padding: '12px 16px',
+            borderBottom: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            flexWrap: 'wrap',
+            gap: 10
+          }}>
+            <h3 style={{ fontSize: 13, fontWeight: 600, margin: 0, color: 'var(--text-primary)' }}>
               Monitored Target Catalog ({filteredTargets.length})
             </h3>
 
@@ -240,157 +320,83 @@ export default function FleetAutoSync() {
                 type="text"
                 value={searchTerm}
                 onChange={e => setSearchTerm(e.target.value)}
-                placeholder="Search target..."
+                placeholder="Filter target..."
                 style={{
-                  padding: '6px 10px',
-                  borderRadius: 6,
-                  background: 'rgba(10, 14, 26, 0.8)',
-                  border: '1px solid rgba(255,255,255,0.1)',
-                  color: '#fff',
-                  fontSize: 12
+                  padding: '5px 8px',
+                  borderRadius: 'var(--radius-sm)',
+                  background: 'var(--bg-surface-2)',
+                  border: '1px solid var(--border)',
+                  color: 'var(--text-primary)',
+                  fontSize: 12,
+                  outline: 'none'
                 }}
               />
-              <label style={{ fontSize: 12, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+              <label style={{ fontSize: 11, color: 'var(--text-secondary)', display: 'flex', alignItems: 'center', gap: 5, cursor: 'pointer' }}>
                 <input
                   type="checkbox"
                   checked={filterDueOnly}
                   onChange={e => setFilterDueOnly(e.target.checked)}
+                  style={{ accentColor: 'var(--accent)' }}
                 />
-                <span>Due Only</span>
+                <span>Due only</span>
               </label>
             </div>
           </div>
 
-          {filteredTargets.length === 0 ? (
-            <div style={{ textAlign: 'center', padding: '40px 0', color: '#64748b', fontSize: 13 }}>
-              No targets found in sync catalog.
-            </div>
-          ) : (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', textAlign: 'left' }}>
-                  <th style={{ padding: '8px 10px' }}>Target</th>
-                  <th style={{ padding: '8px 10px' }}>Platform</th>
-                  <th style={{ padding: '8px 10px' }}>Cadence</th>
-                  <th style={{ padding: '8px 10px' }}>Last Scanned</th>
-                  <th style={{ padding: '8px 10px' }}>Status</th>
-                  <th style={{ padding: '8px 10px', textAlign: 'right' }}>Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredTargets.map(t => {
-                  const isEnabled = t.enabled !== false;
-                  return (
-                    <tr key={t.key || t.target} style={{ borderBottom: '1px solid rgba(255,255,255,0.04)' }}>
-                      <td style={{ padding: '10px 10px', fontWeight: 600, color: '#f1f5f9' }}>
-                        {t.target}
-                      </td>
-                      <td style={{ padding: '10px 10px', textTransform: 'capitalize', color: '#38bdf8' }}>
-                        {t.platform}
-                      </td>
-                      <td style={{ padding: '10px 10px', color: '#cbd5e1' }}>
-                        {t.interval || '4h'}
-                      </td>
-                      <td style={{ padding: '10px 10px', color: '#94a3b8' }}>
-                        {t.last_scanned || 'Never'}
-                      </td>
-                      <td style={{ padding: '10px 10px' }}>
-                        <span style={{
-                          padding: '2px 8px',
-                          borderRadius: 10,
-                          fontSize: 10,
-                          fontWeight: 700,
-                          background: t.is_due ? 'rgba(245, 158, 11, 0.2)' : 'rgba(16, 185, 129, 0.2)',
-                          color: t.is_due ? '#f59e0b' : '#10b981'
-                        }}>
-                          {t.is_due ? 'DUE' : 'OK'}
-                        </span>
-                      </td>
-                      <td style={{ padding: '10px 10px', textAlign: 'right' }}>
-                        <div style={{ display: 'inline-flex', gap: 6 }}>
-                          <button
-                            onClick={() => handleScanNow(t.key || `${t.platform}:${t.target}`)}
-                            title="Scan Now"
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: 4,
-                              background: '#1f6cc6',
-                              color: '#fff',
-                              border: 'none',
-                              cursor: 'pointer',
-                              fontSize: 11
-                            }}
-                          >
-                            Scan Now
-                          </button>
-                          <button
-                            onClick={() => handleToggleTarget(t.key || `${t.platform}:${t.target}`)}
-                            title={isEnabled ? 'Disable Sync' : 'Enable Sync'}
-                            style={{
-                              padding: '3px 8px',
-                              borderRadius: 4,
-                              background: isEnabled ? 'rgba(239,68,68,0.2)' : 'rgba(16,185,129,0.2)',
-                              color: isEnabled ? '#ef4444' : '#10b981',
-                              border: 'none',
-                              cursor: 'pointer',
-                              fontSize: 11
-                            }}
-                          >
-                            {isEnabled ? 'Disable' : 'Enable'}
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          )}
+          <DataTable
+            columns={targetColumns}
+            data={filteredTargets}
+            keyField="target"
+            emptyMessage="No targets registered in auto-sync catalog."
+          />
         </div>
 
-        {/* Right Column: Global Safeguards & Live Terminal */}
+        {/* Right Column: Schedule Editor & Log */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Global Config Card */}
+          {/* Schedule Settings Form */}
           <div style={{
-            background: 'rgba(15, 20, 34, 0.78)',
-            border: '1px solid rgba(255, 255, 255, 0.08)',
-            borderRadius: 12,
-            padding: 18
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)',
+            padding: 16
           }}>
-            <h3 style={{ fontSize: 15, fontWeight: 700, margin: '0 0 14px', display: 'flex', alignItems: 'center', gap: 8 }}>
-              <FiSliders color="#38bdf8" /> Global Schedule & Safeguards
-            </h3>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12, borderBottom: '1px solid var(--border)', paddingBottom: 10 }}>
+              <FiSliders size={14} style={{ color: 'var(--accent)' }} />
+              <h3 style={{ fontSize: 13, fontWeight: 600, margin: 0, color: 'var(--text-primary)' }}>
+                Global Cadence & Safeguards
+              </h3>
+            </div>
 
-            <form onSubmit={handleSaveGlobalConfig}>
-              <div style={{ marginBottom: 12 }}>
-                <label style={{ fontSize: 11, color: '#94a3b8', display: 'block', marginBottom: 4 }}>
-                  Default Sync Cadence
+            <form onSubmit={handleSaveGlobalConfig} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                  Default sync interval
                 </label>
                 <select
                   value={defaultInterval}
                   onChange={e => setDefaultInterval(e.target.value)}
                   style={{
                     width: '100%',
-                    background: 'rgba(10, 14, 26, 0.8)',
-                    border: '1px solid rgba(255,255,255,0.1)',
-                    borderRadius: 6,
-                    padding: '8px 10px',
-                    color: '#fff',
+                    background: 'var(--bg-surface-2)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '6px 8px',
+                    color: 'var(--text-primary)',
                     fontSize: 12
                   }}
                 >
-                  <option value="30m">Every 30 Minutes</option>
-                  <option value="1h">Every 1 Hour</option>
-                  <option value="4h">Every 4 Hours</option>
-                  <option value="12h">Every 12 Hours</option>
-                  <option value="24h">Every 24 Hours</option>
+                  <option value="30m">Every 30 minutes</option>
+                  <option value="1h">Every 1 hour</option>
+                  <option value="4h">Every 4 hours</option>
+                  <option value="12h">Every 12 hours</option>
+                  <option value="24h">Every 24 hours</option>
                 </select>
               </div>
 
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 14 }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
                 <div>
-                  <label style={{ fontSize: 11, color: '#94a3b8', display: 'block', marginBottom: 4 }}>
-                    Active Window (Days)
+                  <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                    Active window (days)
                   </label>
                   <input
                     type="number"
@@ -401,102 +407,110 @@ export default function FleetAutoSync() {
                     style={{
                       width: '100%',
                       boxSizing: 'border-box',
-                      background: 'rgba(10, 14, 26, 0.8)',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      borderRadius: 6,
-                      padding: '8px 10px',
-                      color: '#fff',
-                      fontSize: 12
+                      background: 'var(--bg-surface-2)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '6px 8px',
+                      color: 'var(--text-primary)',
+                      fontSize: 12,
+                      fontFamily: 'var(--font-mono)'
                     }}
                   />
                 </div>
 
                 <div>
-                  <label style={{ fontSize: 11, color: '#94a3b8', display: 'block', marginBottom: 4 }}>
-                    Concurrency Limit
+                  <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                    Pacing profile
                   </label>
-                  <input
-                    type="number"
-                    value={concurrency}
-                    onChange={e => setConcurrency(e.target.value)}
-                    min={1}
-                    max={5}
+                  <select
+                    value={pacing}
+                    onChange={e => setPacing(e.target.value)}
                     style={{
                       width: '100%',
-                      boxSizing: 'border-box',
-                      background: 'rgba(10, 14, 26, 0.8)',
-                      border: '1px solid rgba(255,255,255,0.1)',
-                      borderRadius: 6,
-                      padding: '8px 10px',
-                      color: '#fff',
+                      background: 'var(--bg-surface-2)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 'var(--radius-sm)',
+                      padding: '6px 8px',
+                      color: 'var(--text-primary)',
                       fontSize: 12
                     }}
-                  />
+                  >
+                    <option value="stealth">Stealth</option>
+                    <option value="balanced">Balanced</option>
+                    <option value="turbo">Turbo</option>
+                  </select>
                 </div>
               </div>
 
-              <button
+              <div>
+                <label style={{ fontSize: 11, color: 'var(--text-muted)', display: 'block', marginBottom: 4 }}>
+                  Daemon concurrency: <span style={{ fontFamily: 'var(--font-mono)', color: 'var(--text-primary)' }}>{concurrency} workers</span>
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={6}
+                  value={concurrency}
+                  onChange={e => setConcurrency(e.target.value)}
+                  style={{ width: '100%', accentColor: 'var(--accent)' }}
+                />
+              </div>
+
+              <Button
                 type="submit"
+                variant="secondary"
+                size="sm"
                 disabled={savingConfig}
-                style={{
-                  width: '100%',
-                  padding: '8px 14px',
-                  borderRadius: 6,
-                  background: '#1f6cc6',
-                  color: '#fff',
-                  border: 'none',
-                  fontWeight: 600,
-                  fontSize: 12,
-                  cursor: 'pointer'
-                }}
+                style={{ marginTop: 4 }}
               >
-                {savingConfig ? 'Saving...' : 'Update Sync Safeguards'}
-              </button>
+                {savingConfig ? 'Saving safeguards...' : 'Save safeguards'}
+              </Button>
             </form>
           </div>
 
-          {/* Autonomous Engine Live Stream */}
+          {/* Sync Engine Log */}
           <div style={{
-            background: 'rgba(10, 14, 26, 0.95)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRadius: 12,
-            overflow: 'hidden',
-            display: 'flex',
-            flexDirection: 'column',
-            height: 340
+            background: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)',
+            overflow: 'hidden'
           }}>
             <div style={{
-              background: 'rgba(15, 23, 42, 0.8)',
               padding: '8px 14px',
-              borderBottom: '1px solid rgba(255,255,255,0.08)',
-              fontSize: 12,
-              fontWeight: 700,
+              background: 'var(--bg-surface-2)',
+              borderBottom: '1px solid var(--border)',
               display: 'flex',
               alignItems: 'center',
               gap: 8
             }}>
-              <FiTerminal color="#38bdf8" />
-              <span>Autonomous Engine Stream</span>
+              <FiTerminal size={12} style={{ color: 'var(--accent)' }} />
+              <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--text-primary)' }}>
+                Auto-sync engine log
+              </span>
             </div>
 
             <div style={{
-              flex: 1,
-              padding: 12,
+              height: 220,
               overflowY: 'auto',
-              fontFamily: '"JetBrains Mono", monospace',
+              padding: '10px 14px',
+              background: 'var(--bg-app)',
+              fontFamily: 'var(--font-mono)',
               fontSize: 11,
-              lineHeight: 1.6,
-              color: '#cbd5e1'
+              lineHeight: 1.5,
+              color: 'var(--text-secondary)'
             }}>
               {logs.length === 0 ? (
-                <div style={{ color: '#475569', fontStyle: 'italic' }}>
-                  Awaiting background cycle trigger...
+                <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                  Waiting for daemon sync telemetry...
                 </div>
               ) : (
-                logs.map((l, idx) => (
-                  <div key={idx} style={{ marginBottom: 2 }}>
-                    <span style={{ color: '#64748b' }}>[{l.time || '--:--:--'}]</span>{' '}
-                    <span style={{ color: '#38bdf8' }}>{typeof l.message === 'string' ? l.message : JSON.stringify(l)}</span>
+                logs.map((log, idx) => (
+                  <div key={idx} style={{ display: 'flex', gap: 6, marginBottom: 2 }}>
+                    <span style={{ color: 'var(--text-muted)' }}>[{log.time || '--:--:--'}]</span>
+                    <span style={{ color: 'var(--accent)' }}>[{log.level || 'INFO'}]</span>
+                    <span style={{ wordBreak: 'break-word', color: 'var(--text-primary)' }}>
+                      {typeof log.message === 'string' ? log.message : JSON.stringify(log.message || log)}
+                    </span>
                   </div>
                 ))
               )}

@@ -53,8 +53,19 @@ async def get_db() -> AsyncSession:
 async def init_db():
     """Create all tables (legacy + Trinetra vault). Called on application startup."""
     from app.db.models_vault import Base as VaultBase  # noqa: F401 — import triggers model registration
+    from sqlalchemy import text
     async with async_engine.begin() as conn:
         # Create legacy tables (User, Target, Scan, etc.)
         await conn.run_sync(Base.metadata.create_all)
         # Create new Trinetra vault tables (Investigation, NewsArticle, SocialPost, etc.)
         await conn.run_sync(VaultBase.metadata.create_all)
+
+        # Self-healing schema migrations for evolving columns
+        schema_migrations = [
+            "ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS multimodal_context TEXT",
+            "ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS visual_analysis JSON",
+            "ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS ocr_text TEXT",
+            "ALTER TABLE social_posts ADD COLUMN IF NOT EXISTS audio_transcript TEXT",
+        ]
+        for stmt in schema_migrations:
+            await conn.execute(text(stmt))

@@ -43,14 +43,23 @@ class StreamingDaemon:
                 pass
         logger.info("[StreamingDaemon] Stopped.")
 
-    def add_target(self, platform: str, target: str, max_posts: int = 10):
-        """Register a new live tracking target."""
+    def add_target(self, platform: str, target: str, max_posts: int = 10) -> bool:
+        """Register a new live tracking target with bounds enforcement."""
         clean_target = target.strip()
+        clean_platform = platform.lower().strip()
+        if len(self._targets) >= 50:
+            logger.warning("[StreamingDaemon] Target list maximum limit (50) reached. Rejecting registration.")
+            return False
         for t in self._targets:
-            if t["platform"] == platform.lower() and t["target"].lower() == clean_target.lower():
-                return  # Already registered
-        self._targets.append({"platform": platform.lower(), "target": clean_target, "max_posts": max_posts})
-        logger.info(f"[StreamingDaemon] Registered target {platform}:{clean_target}")
+            if t["platform"] == clean_platform and t["target"].lower() == clean_target.lower():
+                return True  # Already registered
+        self._targets.append({
+            "platform": clean_platform,
+            "target": clean_target,
+            "max_posts": min(50, max(1, max_posts))
+        })
+        logger.info(f"[StreamingDaemon] Registered target {clean_platform}:{clean_target}")
+        return True
 
     def get_status(self) -> Dict[str, Any]:
         """Return daemon operational metrics."""

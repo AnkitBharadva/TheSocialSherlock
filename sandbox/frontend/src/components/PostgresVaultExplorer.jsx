@@ -39,6 +39,12 @@ import {
 } from 'react-icons/fi';
 import { api } from '../api';
 import PostDossierModal from './PostDossierModal';
+import OsamScrapeModal from './OsamScrapeModal';
+import DataTable from './ui/DataTable';
+import PageHeader from './ui/PageHeader';
+import KpiStrip from './ui/KpiStrip';
+import Chip from './ui/Chip';
+import Button from './ui/Button';
 
 function formatTimestamp(isoStr) {
   if (!isoStr) return '—';
@@ -127,6 +133,76 @@ const PLATFORM_CONFIG = {
 };
 
 export default function PostgresVaultExplorer() {
+  const socialColumns = [
+    {
+      key: 'platform',
+      label: 'Platform',
+      render: (post) => (
+        <Chip type="type" label={post.platform || 'Social'} />
+      ),
+    },
+    {
+      key: 'content_text',
+      label: 'Author & Post Content',
+      render: (post) => (
+        <div style={{ maxWidth: '480px' }}>
+          <div style={{ fontSize: '11px', fontWeight: 600, color: 'var(--text-primary)', marginBottom: '2px' }}>
+            @{post.author_handle || post.author_name || 'anonymous'}
+          </div>
+          <div
+            style={{
+              fontSize: '12px',
+              color: 'var(--text-secondary)',
+              lineHeight: 1.4,
+              overflow: 'hidden',
+              textOverflow: 'ellipsis',
+              display: '-webkit-box',
+              WebkitLineClamp: 2,
+              WebkitBoxOrient: 'vertical',
+            }}
+          >
+            {post.content_text || post.title || '—'}
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: 'metrics',
+      label: 'Engagement',
+      align: 'right',
+      render: (post) => {
+        const likes = post.likes_count ?? post.current_metrics?.likes ?? post.current_metrics?.upvotes ?? 0;
+        const comms = post.comments_count ?? post.current_metrics?.comments ?? 0;
+        return (
+          <div style={{ fontSize: '11px', color: 'var(--text-secondary)', fontVariantNumeric: 'tabular-nums' }}>
+            <span>♥ {likes.toLocaleString()}</span>
+            <span style={{ marginLeft: '8px' }}>💬 {comms.toLocaleString()}</span>
+          </div>
+        );
+      },
+    },
+    {
+      key: 'captured_at',
+      label: 'Captured',
+      align: 'right',
+      render: (post) => (
+        <span style={{ fontSize: '11px', color: 'var(--text-muted)' }} title={formatTimestamp(post.posted_at || post.scraped_at)}>
+          {timeAgo(post.posted_at || post.scraped_at)}
+        </span>
+      ),
+    },
+    {
+      key: 'action',
+      label: 'Action',
+      align: 'right',
+      render: (post) => (
+        <Button variant="ghost" size="sm" onClick={() => setInspectingPost(post)}>
+          Inspect
+        </Button>
+      ),
+    },
+  ];
+
   const [activeTab, setActiveTab] = useState('social_posts');
   const [summary, setSummary] = useState(null);
   const [loadingSummary, setLoadingSummary] = useState(true);
@@ -150,62 +226,18 @@ export default function PostgresVaultExplorer() {
   const [inspectingPost, setInspectingPost] = useState(null);
   const [copiedField, setCopiedField] = useState(null);
 
-  // Osam Deep Scrape Modal State
-  const [showOsamModal, setShowOsamModal] = useState(false);
-  const [osamPlatform, setOsamPlatform] = useState('instagram');
-  const [osamTarget, setOsamTarget] = useState('');
-  const [osamMaxPosts, setOsamMaxPosts] = useState(20);
-  const [osamMaxComments, setOsamMaxComments] = useState(10);
-  const [osamYearFilter, setOsamYearFilter] = useState('');
-  const [osamMonthFilter, setOsamMonthFilter] = useState('');
-  const [osamDownloadMedia, setOsamDownloadMedia] = useState(true);
-  const [osamLoading, setOsamLoading] = useState(false);
-  const [osamResult, setOsamResult] = useState(null);
-  const [osamError, setOsamError] = useState(null);
-
-  const handleLaunchOsamScrape = async (e) => {
-    if (e) e.preventDefault();
-    if (!osamTarget.trim()) return;
-    setOsamLoading(true);
-    setOsamError(null);
-    setOsamResult(null);
-
-    try {
-      const payload = {
-        investigation_id: selectedInvestigationId || undefined,
-        platform: osamPlatform,
-        target: osamTarget.trim(),
-        max_posts: parseInt(osamMaxPosts, 10) || 20,
-        max_comments: parseInt(osamMaxComments, 10) || 10,
-        download_media: osamDownloadMedia,
-      };
-      if (osamYearFilter) payload.year_filter = parseInt(osamYearFilter, 10);
-      if (osamMonthFilter) payload.month_filter = parseInt(osamMonthFilter, 10);
-
-      const res = await api.osamDeepScrape(payload);
-      if (res && res.success) {
-        setOsamResult(res);
-        fetchSummary();
-        fetchRecords();
-      } else {
-        setOsamError(res?.error || 'Scraping mission finished with no results');
-      }
-    } catch (err) {
-      setOsamError(err.message || 'Failed to complete Osam scraping mission');
-    } finally {
-      setOsamLoading(false);
-    }
-  };
+  // OSAM Deep Scrape Modal State (Unified FSM Modal)
+  const [osamModalOpen, setOsamModalOpen] = useState(false);
+  const [osamModalTarget, setOsamModalTarget] = useState('');
+  const [osamModalPlatform, setOsamModalPlatform] = useState('instagram');
 
   const openOsamForAuthor = (handle, platform) => {
     const clean = (handle || '').replace(/^@/, '').trim();
-    setOsamTarget(clean);
+    setOsamModalTarget(clean);
     if (platform && ['instagram', 'x', 'twitter', 'reddit', 'facebook', 'telegram'].includes(platform.toLowerCase())) {
-      setOsamPlatform(platform.toLowerCase() === 'twitter' ? 'x' : platform.toLowerCase());
+      setOsamModalPlatform(platform.toLowerCase() === 'twitter' ? 'x' : platform.toLowerCase());
     }
-    setOsamResult(null);
-    setOsamError(null);
-    setShowOsamModal(true);
+    setOsamModalOpen(true);
   };
 
   // Debounce search input
@@ -295,7 +327,7 @@ export default function PostgresVaultExplorer() {
   };
 
   return (
-    <div className="vault-explorer-root">
+    <div className="vault-explorer-root" data-machine="postgres-vault-explorer" data-state="ready">
       {/* ─── Top Header & Summary Stats Deck ─────────────────────────────── */}
       <div className="vault-explorer-header">
         <div className="vault-header-left">
@@ -312,11 +344,10 @@ export default function PostgresVaultExplorer() {
           <button
             className="vault-deep-scrape-header-btn"
             onClick={() => {
-              setOsamResult(null);
-              setOsamError(null);
-              setShowOsamModal(true);
+              setOsamModalTarget('');
+              setOsamModalOpen(true);
             }}
-            title="Launch Osam ScrapeFleet Deep Scraping Mission"
+            title="Launch Collection Deep Scrape Mission"
           >
             <FiZap size={14} color="#fbbf24" />
             <span>Deep Scrape Profile</span>
@@ -543,228 +574,14 @@ export default function PostgresVaultExplorer() {
 
             {/* TAB: SOCIAL POSTS */}
             {activeTab === 'social_posts' && (
-              <div className="vault-grid-cards">
-                {records.map((post) => {
-                  const platConf = PLATFORM_CONFIG[post.platform?.toLowerCase()] || PLATFORM_CONFIG.reddit;
-                  const likesCount = post.likes_count ?? post.current_metrics?.likes ?? post.current_metrics?.upvotes ?? 0;
-                  const commentsCount = post.comments_count ?? post.current_metrics?.comments ?? 0;
-                  const sharesCount = post.shares_count ?? post.current_metrics?.shares ?? post.current_metrics?.retweets ?? 0;
-                  const viewsCount = post.views_count ?? post.current_metrics?.views ?? 0;
-                  const hasMedia = Boolean(post.media_assets && post.media_assets.length > 0);
-
-                  return (
-                    <div
-                      key={post.id}
-                      className="vault-social-card"
-                      onClick={() => setInspectingPost(post)}
-                      style={{ cursor: 'pointer' }}
-                    >
-                      <div className="card-top-row">
-                        <div
-                          className="card-platform-badge"
-                          style={{
-                            color: platConf.color,
-                            background: platConf.bg,
-                            borderColor: platConf.border,
-                          }}
-                        >
-                          {platConf.icon}
-                          <span>{platConf.label}</span>
-                        </div>
-                        {Boolean(post.current_metrics?.post_type === 'target_account' || post.current_metrics?.is_target_profile_post) && (
-                          <div className="target-account-badge" title="Direct post from Target Person's Official Account">
-                            🎯 TARGET PROFILE
-                          </div>
-                        )}
-                        <div className="card-time-ago" title={formatTimestamp(post.posted_at || post.scraped_at)}>
-                          <FiClock size={11} />
-                          <span>{timeAgo(post.posted_at || post.scraped_at)}</span>
-                        </div>
-                      </div>
-
-                      <div className="card-author-row">
-                        <div className="author-avatar-badge">
-                          {(post.author_handle || post.author_name || 'U')[1] || 'U'}
-                        </div>
-                        <div className="author-meta-block">
-                          <div className="author-display-name">{post.author_name || post.author_handle}</div>
-                          <div className="author-handle-text">
-                            <span>{post.author_handle}</span>
-                            <button
-                              className="author-osam-trigger-btn"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                openOsamForAuthor(post.author_handle, post.platform);
-                              }}
-                              title={`Deep Scrape ${post.author_handle} on ${post.platform} with Osam`}
-                            >
-                              <FiZap size={11} />
-                            </button>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="card-content-preview">
-                        {post.content_text || 'No post text available.'}
-                      </div>
-
-                      {/* Media Thumbnails Strip if media assets scraped */}
-                      {hasMedia && (
-                        <div
-                          style={{
-                            display: 'flex',
-                            gap: '6px',
-                            overflowX: 'auto',
-                            padding: '6px 0',
-                            marginBottom: '6px',
-                          }}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          {post.media_assets.slice(0, 3).map((m, mIdx) => {
-                            const mUrl = typeof m === 'string' ? m : (m.url || m.local_path || '');
-                            return (
-                              <div
-                                key={mIdx}
-                                style={{
-                                  width: '54px',
-                                  height: '40px',
-                                  borderRadius: '4px',
-                                  overflow: 'hidden',
-                                  backgroundColor: '#0a0e1a',
-                                  border: '1px solid rgba(255, 255, 255, 0.1)',
-                                  flexShrink: 0,
-                                }}
-                              >
-                                <img
-                                  src={mUrl}
-                                  alt="Asset"
-                                  style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-                                  onError={(e) => { e.currentTarget.style.display = 'none'; }}
-                                />
-                              </div>
-                            );
-                          })}
-                          {post.media_assets.length > 3 && (
-                            <div
-                              style={{
-                                width: '40px',
-                                height: '40px',
-                                borderRadius: '4px',
-                                backgroundColor: 'rgba(255,255,255,0.06)',
-                                display: 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                fontSize: '10px',
-                                color: '#b0d1c6',
-                                fontFamily: 'var(--font-mono)',
-                                flexShrink: 0,
-                              }}
-                            >
-                              +{post.media_assets.length - 3}
-                            </div>
-                          )}
-                        </div>
-                      )}
-
-                      <div className="card-metrics-footer" style={{ flexWrap: 'wrap', gap: '6px' }}>
-                        {/* Likers Count Chip */}
-                        <div
-                          className="metric-chip"
-                          title="Likers & Upvotes Count"
-                          style={{ backgroundColor: 'rgba(236, 72, 153, 0.1)', borderColor: 'rgba(236, 72, 153, 0.3)', color: '#ec4899' }}
-                        >
-                          <FiHeart size={11} color="#ec4899" />
-                          <span style={{ fontWeight: 700 }}>{likesCount.toLocaleString()}</span>
-                        </div>
-
-                        {/* Comments Count Chip */}
-                        <div
-                          className="metric-chip"
-                          title="Comments Count"
-                          style={{ backgroundColor: 'rgba(56, 189, 248, 0.1)', borderColor: 'rgba(56, 189, 248, 0.3)', color: '#38bdf8' }}
-                        >
-                          <FiMessageSquare size={11} color="#38bdf8" />
-                          <span style={{ fontWeight: 700 }}>{commentsCount.toLocaleString()}</span>
-                        </div>
-
-                        {/* Shares / Retweets */}
-                        {sharesCount > 0 && (
-                          <div className="metric-chip" title="Shares / Retweets">
-                            <FiShare2 size={11} />
-                            <span>{sharesCount.toLocaleString()}</span>
-                          </div>
-                        )}
-
-                        {/* Views */}
-                        {viewsCount > 0 && (
-                          <div className="metric-chip" title="Views">
-                            <FiEye size={11} />
-                            <span>{viewsCount.toLocaleString()}</span>
-                          </div>
-                        )}
-
-                        {/* Sentiment Chip */}
-                        {post.sentiment_score !== null && post.sentiment_score !== undefined && (
-                          <div
-                            className={`sentiment-chip ${
-                              post.sentiment_score > 0.1
-                                ? 'positive'
-                                : post.sentiment_score < -0.1
-                                ? 'negative'
-                                : 'neutral'
-                            }`}
-                          >
-                            <span>
-                              {post.sentiment_score > 0.1 ? 'Pos' : post.sentiment_score < -0.1 ? 'Neg' : 'Neu'} (
-                              {post.sentiment_score.toFixed(2)})
-                            </span>
-                          </div>
-                        )}
-
-                        {/* Deep Thread Inspector Button */}
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setInspectingPost(post);
-                          }}
-                          style={{
-                            marginLeft: 'auto',
-                            backgroundColor: 'rgba(56, 189, 248, 0.14)',
-                            border: '1px solid rgba(56, 189, 248, 0.45)',
-                            color: '#38bdf8',
-                            borderRadius: '5px',
-                            padding: '3px 8px',
-                            fontSize: '10.5px',
-                            fontFamily: 'var(--font-mono)',
-                            fontWeight: 700,
-                            cursor: 'pointer',
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            gap: '4px',
-                          }}
-                          title="Open full comment thread, likers list, media gallery, and metrics"
-                        >
-                          <span>Thread & Likers</span>
-                          <FiMessageSquare size={10} />
-                        </button>
-
-                        {post.post_url && (
-                          <a
-                            href={post.post_url}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="card-external-link"
-                            onClick={(e) => e.stopPropagation()}
-                            title="Open original post in new tab"
-                          >
-                            <FiExternalLink size={12} />
-                          </a>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
+              <div style={{ padding: '4px' }}>
+                <DataTable
+                  columns={socialColumns}
+                  data={records}
+                  keyField="id"
+                  onRowClick={(row) => setInspectingPost(row)}
+                  emptyMessage="No social post records found in PostgreSQL."
+                />
               </div>
             )}
 
@@ -1231,248 +1048,18 @@ export default function PostgresVaultExplorer() {
         </div>
       )}
 
-      {/* ─── OSAM SCRAPEFLEET DEEP SCRAPE MODAL ───────────────────────── */}
-      {showOsamModal && (
-        <div className="vault-modal-overlay modal-backdrop" onClick={() => !osamLoading && setShowOsamModal(false)}>
-          <div className="osam-modal-dialog" onClick={(e) => e.stopPropagation()}>
-            <div className="modal-header">
-              <div>
-                <div className="osam-modal-badge">
-                  <FiZap size={13} />
-                  <span>OSAM SCRAPEFLEET • POSTGRESQL INGESTION</span>
-                </div>
-                <h2 className="modal-title">Deep Scrape Social Target</h2>
-              </div>
-              <button
-                className="modal-close-btn"
-                onClick={() => !osamLoading && setShowOsamModal(false)}
-                disabled={osamLoading}
-              >
-                <FiX size={18} />
-              </button>
-            </div>
-
-            <form onSubmit={handleLaunchOsamScrape}>
-              <div className="modal-body">
-                {/* Status / Feedback Banners */}
-                {osamLoading && (
-                  <div className="osam-status-box loading">
-                    <FiRefreshCw size={18} className="spin" />
-                    <div>
-                      <div style={{ fontWeight: 700 }}>Deploying Osam Browser Agents...</div>
-                      <div style={{ fontSize: '11.5px', opacity: 0.85 }}>
-                        Acquiring exclusive cookie lease for {osamPlatform.toUpperCase()} target @{osamTarget}. Bypassing bot protections and persisting timeline directly to PostgreSQL.
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {osamResult && (
-                  <div className="osam-status-box success">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <FiCheckCircle size={16} />
-                      <span style={{ fontWeight: 800 }}>Vault Ingestion Successful!</span>
-                    </div>
-                    <div style={{ fontSize: '12px' }}>
-                      Successfully scraped and saved <strong>{osamResult.posts_ingested}</strong> posts and <strong>{osamResult.comments_ingested}</strong> comments directly into the PostgreSQL vault for <strong>@{osamResult.target}</strong> ({osamResult.platform.toUpperCase()}).
-                    </div>
-                  </div>
-                )}
-
-                {osamError && (
-                  <div className="osam-status-box error">
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '4px' }}>
-                      <FiAlertTriangle size={16} />
-                      <span style={{ fontWeight: 800 }}>Scraping Alert</span>
-                    </div>
-                    <div style={{ fontSize: '12px' }}>{osamError}</div>
-                  </div>
-                )}
-
-                {/* Target Platform & Handle */}
-                <div className="osam-grid-2col">
-                  <div className="osam-form-group">
-                    <label className="osam-label">
-                      <FiGlobe size={12} />
-                      <span>Target Platform</span>
-                    </label>
-                    <select
-                      className="osam-select"
-                      value={osamPlatform}
-                      onChange={(e) => setOsamPlatform(e.target.value)}
-                      disabled={osamLoading}
-                    >
-                      <option value="instagram">Instagram</option>
-                      <option value="x">X (Twitter)</option>
-                      <option value="reddit">Reddit</option>
-                      <option value="facebook">Facebook</option>
-                      <option value="telegram">Telegram</option>
-                    </select>
-                  </div>
-
-                  <div className="osam-form-group">
-                    <label className="osam-label">
-                      <FiUser size={12} />
-                      <span>Username / Channel Handle</span>
-                    </label>
-                    <input
-                      type="text"
-                      className="osam-input"
-                      placeholder="e.g. narendramodi"
-                      value={osamTarget}
-                      onChange={(e) => setOsamTarget(e.target.value)}
-                      required
-                      disabled={osamLoading}
-                    />
-                  </div>
-                </div>
-
-                {/* Post Volume Selection */}
-                <div className="osam-form-group">
-                  <label className="osam-label">
-                    <FiLayers size={12} />
-                    <span>Post Depth Volume (Default 15-20 minimum)</span>
-                  </label>
-                  <input
-                    type="number"
-                    className="osam-input"
-                    min="1"
-                    max="500"
-                    value={osamMaxPosts}
-                    onChange={(e) => setOsamMaxPosts(e.target.value)}
-                    disabled={osamLoading}
-                  />
-                  <div className="osam-chips-row">
-                    {[15, 20, 50, 100, 200].map((count) => (
-                      <button
-                        type="button"
-                        key={count}
-                        className={`osam-chip ${Number(osamMaxPosts) === count ? 'active' : ''}`}
-                        onClick={() => setOsamMaxPosts(count)}
-                        disabled={osamLoading}
-                      >
-                        {count} Posts
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Date / Year / Month Filtering (User Specified Requirement) */}
-                <div className="osam-grid-2col">
-                  <div className="osam-form-group">
-                    <label className="osam-label">
-                      <FiCalendar size={12} />
-                      <span>Year Filter</span>
-                    </label>
-                    <select
-                      className="osam-select"
-                      value={osamYearFilter}
-                      onChange={(e) => setOsamYearFilter(e.target.value)}
-                      disabled={osamLoading}
-                    >
-                      <option value="">All Years (Full Timeline)</option>
-                      <option value="2026">2026</option>
-                      <option value="2025">2025</option>
-                      <option value="2024">2024</option>
-                      <option value="2023">2023</option>
-                      <option value="2022">2022</option>
-                      <option value="2021">2021</option>
-                    </select>
-                  </div>
-
-                  <div className="osam-form-group">
-                    <label className="osam-label">
-                      <FiClock size={12} />
-                      <span>Month Filter</span>
-                    </label>
-                    <select
-                      className="osam-select"
-                      value={osamMonthFilter}
-                      onChange={(e) => setOsamMonthFilter(e.target.value)}
-                      disabled={osamLoading}
-                    >
-                      <option value="">All Months</option>
-                      <option value="1">01 - January</option>
-                      <option value="2">02 - February</option>
-                      <option value="3">03 - March</option>
-                      <option value="4">04 - April</option>
-                      <option value="5">05 - May</option>
-                      <option value="6">06 - June</option>
-                      <option value="7">07 - July</option>
-                      <option value="8">08 - August</option>
-                      <option value="9">09 - September</option>
-                      <option value="10">10 - October</option>
-                      <option value="11">11 - November</option>
-                      <option value="12">12 - December</option>
-                    </select>
-                  </div>
-                </div>
-
-                {/* Comments & Media Row */}
-                <div className="osam-grid-2col">
-                  <div className="osam-form-group">
-                    <label className="osam-label">
-                      <FiMessageSquare size={12} />
-                      <span>Max Comments per Post</span>
-                    </label>
-                    <input
-                      type="number"
-                      className="osam-input"
-                      min="0"
-                      max="100"
-                      value={osamMaxComments}
-                      onChange={(e) => setOsamMaxComments(e.target.value)}
-                      disabled={osamLoading}
-                    />
-                  </div>
-
-                  <div className="osam-form-group" style={{ display: 'flex', alignItems: 'flex-end' }}>
-                    <label className="osam-checkbox-row" style={{ width: '100%' }}>
-                      <input
-                        type="checkbox"
-                        checked={osamDownloadMedia}
-                        onChange={(e) => setOsamDownloadMedia(e.target.checked)}
-                        disabled={osamLoading}
-                      />
-                      <span style={{ fontSize: '12px', color: '#f8fafc' }}>
-                        Download Photos & Media Assets
-                      </span>
-                    </label>
-                  </div>
-                </div>
-              </div>
-
-              <div className="modal-footer">
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  onClick={() => setShowOsamModal(false)}
-                  disabled={osamLoading}
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="osam-launch-btn"
-                  disabled={osamLoading || !osamTarget.trim()}
-                >
-                  {osamLoading ? (
-                    <>
-                      <FiRefreshCw size={14} className="spin" />
-                      <span>Scraping & Ingesting...</span>
-                    </>
-                  ) : (
-                    <>
-                      <FiZap size={14} />
-                      <span>Launch Osam Scrape</span>
-                    </>
-                  )}
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* ─── OSAM SCRAPEFLEET DEEP SCRAPE MODAL (Unified FSM Modal) ─── */}
+      <OsamScrapeModal
+        isOpen={osamModalOpen}
+        onClose={() => setOsamModalOpen(false)}
+        initialTarget={osamModalTarget}
+        initialPlatform={osamModalPlatform}
+        investigationId={selectedInvestigationId || undefined}
+        onSuccess={() => {
+          fetchSummary();
+          fetchRecords();
+        }}
+      />
     </div>
   );
 }

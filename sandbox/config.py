@@ -76,12 +76,23 @@ EMBEDDING_DIMENSION = int(_rc("database", "embedding_dimension", os.getenv("EMBE
 VECTOR_CHUNK_SIZE = int(_rc("database", "chunk_size", os.getenv("VECTOR_CHUNK_SIZE", "512")))
 VECTOR_CHUNK_OVERLAP = int(_rc("database", "chunk_overlap", os.getenv("VECTOR_CHUNK_OVERLAP", "50")))
 
+# ─── Neural Reranking & RAG Grounding ─────────────────────────────────────────
+RERANKING_MODEL = _rc("database", "reranking_model", os.getenv("RERANKING_MODEL", "ms-marco-MiniLM-L-12-v2"))
+RERANKING_TOP_K = int(_rc("database", "reranking_top_k", os.getenv("RERANKING_TOP_K", "6")))
+RAG_TEMPERATURE = float(_rc("llm", "rag_temperature", os.getenv("RAG_TEMPERATURE", "0.12")))
+
 # ─── Whisper (Audio Transcription) ───────────────────────────────────────────
 # Laptop: base/small (CPU)  |  Workstation: large-v3 (GPU)
 WHISPER_MODEL = os.getenv("WHISPER_MODEL", "base")
 
 # ─── JWT / Auth ───────────────────────────────────────────────────────────────
-JWT_SECRET = os.getenv("JWT_SECRET", "CHANGE_ME_IN_PRODUCTION_trinetra_2026")
+_raw_jwt = os.getenv("JWT_SECRET")
+if not _raw_jwt or _raw_jwt.strip() == "CHANGE_ME_IN_PRODUCTION_trinetra_2026":
+    import secrets
+    JWT_SECRET = "trinetra_sec_" + secrets.token_hex(24)
+else:
+    JWT_SECRET = _raw_jwt
+RESTRICTED_EGRESS_IP = os.getenv("RESTRICTED_EGRESS_IP", "")
 JWT_ALGORITHM = "HS256"
 JWT_EXPIRE_MINUTES = int(_rc("auth", "jwt_expire_minutes", os.getenv("JWT_EXPIRE_MINUTES", "1440")))
 
@@ -143,3 +154,16 @@ GROQ_SEMAPHORE_LIMIT = int(_rc("trends", "groq_semaphore", os.getenv("GROQ_SEMAP
 
 # ─── Osam ScrapeFleet URL ────────────────────────────────────────────────────
 OSAM_FLEET_URL = os.getenv("OSAM_FLEET_URL", "http://localhost:8080")
+
+# ─── 3-Tier Multi-Dimensional Sentiment Configuration ────────────────────────
+SENTIMENT_TIER_MODE = _rc("sentiment", "tier_mode", os.getenv("SENTIMENT_TIER_MODE", "HYBRID_3TIER"))
+# Tier 2 (DeBERTa-v3)
+DEBERTA_MODEL_NAME = _rc("sentiment", "deberta_model", os.getenv("DEBERTA_MODEL_NAME", "microsoft/deberta-v3-small"))
+DEBERTA_DEVICE = _rc("sentiment", "deberta_device", os.getenv("DEBERTA_DEVICE", "cuda"))
+DEBERTA_BATCH_SIZE = int(_rc("sentiment", "deberta_batch_size", os.getenv("DEBERTA_BATCH_SIZE", "32")))
+DEBERTA_AMBIGUITY_THRESHOLD = float(_rc("sentiment", "ambiguity_threshold", os.getenv("DEBERTA_AMBIGUITY_THRESHOLD", "0.25")))
+DEBERTA_ALWAYS_EVALUATE_PARENTS = str(_rc("sentiment", "always_evaluate_parents", os.getenv("DEBERTA_ALWAYS_EVALUATE_PARENTS", "true"))).lower() == "true"
+# Tier 3 (LLM Cognitive Reasoner)
+LLM_SENTIMENT_ENABLED = str(_rc("sentiment", "llm_enabled", os.getenv("LLM_SENTIMENT_ENABLED", "true"))).lower() == "true"
+LLM_SENTIMENT_CONFLICT_DELTA = float(_rc("sentiment", "conflict_delta", os.getenv("LLM_SENTIMENT_CONFLICT_DELTA", "0.75")))
+LLM_SENTIMENT_MAX_ITEMS_PER_JOB = int(_rc("sentiment", "max_items_per_job", os.getenv("LLM_SENTIMENT_MAX_ITEMS_PER_JOB", "25")))

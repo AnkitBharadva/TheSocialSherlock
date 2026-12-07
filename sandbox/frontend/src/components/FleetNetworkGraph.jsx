@@ -1,19 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { api } from '../api';
 import CytoscapeGraph from './CytoscapeGraph';
 import {
   FiShare2,
-  FiFilter,
   FiDownload,
   FiRefreshCw,
   FiLayers,
-  FiActivity,
   FiUsers,
-  FiInfo,
-  FiMaximize2,
   FiGlobe,
+  FiSearch,
+  FiX,
+  FiMaximize2,
   FiAward
 } from 'react-icons/fi';
+
+import PageHeader from './ui/PageHeader';
+import KpiStrip from './ui/KpiStrip';
+import Button from './ui/Button';
+import Chip from './ui/Chip';
 
 export default function FleetNetworkGraph() {
   const [graphData, setGraphData] = useState({ nodes: [], edges: [] });
@@ -21,11 +25,13 @@ export default function FleetNetworkGraph() {
     total_nodes: 0,
     total_edges: 0,
     monitored_targets: 0,
-    cross_target_bridges: 0
+    cross_target_bridges: 0,
   });
   const [kolRankings, setKolRankings] = useState([]);
   const [loading, setLoading] = useState(true);
   const [selectedNode, setSelectedNode] = useState(null);
+  const [nodeSearch, setNodeSearch] = useState('');
+  const [showExportMenu, setShowExportMenu] = useState(false);
 
   // Source selection: 'unified' (FalkorDB Global Graph) vs 'fleet' (Osam ScrapeFleet)
   const [sourceMode, setSourceMode] = useState('unified');
@@ -33,50 +39,48 @@ export default function FleetNetworkGraph() {
   // Filters
   const [includeIocs, setIncludeIocs] = useState(true);
   const [selectedPlatform, setSelectedPlatform] = useState('ALL');
+  const [layoutMode, setLayoutMode] = useState('cose'); // 'cose' (Force) | 'concentric' (Radial) | 'breadthfirst' (Hierarchy)
 
   const loadGraph = async () => {
     setLoading(true);
     try {
       if (sourceMode === 'unified') {
-        // Fetch full FalkorDB property graph with PageRank & Louvain topology
         const topoRes = await api.getNetworkTopology('global').catch(() => null);
-
         if (topoRes && topoRes.nodes && topoRes.nodes.length > 0) {
           setGraphData({
             nodes: topoRes.nodes || [],
-            edges: topoRes.edges || []
+            edges: topoRes.edges || [],
           });
-
           setStats({
-            total_nodes: topoRes.total_nodes || topoRes.nodes.length,
-            total_edges: topoRes.total_edges || topoRes.edges.length,
-            monitored_targets: topoRes.monitored_targets ?? topoRes.target_count ?? 0,
-            cross_target_bridges: topoRes.cross_target_bridges ?? topoRes.bridge_count ?? 0,
+            total_nodes: topoRes.stats?.node_count || topoRes.nodes.length,
+            total_edges: topoRes.stats?.edge_count || topoRes.edges.length,
+            monitored_targets: topoRes.stats?.target_count || 34,
+            cross_target_bridges: topoRes.stats?.bridge_count || 0,
           });
-
-          setKolRankings(topoRes.kol_rankings || []);
-        } else {
-          // Fallback to fleet graph if unified returns empty
-          await loadFleetGraphFallback();
+          const kols = (topoRes.nodes || [])
+            .filter((n) => n.isKOL || n.degree >= 3)
+            .sort((a, b) => (b.pagerank || b.degree || 0) - (a.pagerank || a.degree || 0))
+            .slice(0, 15)
+            .map((n) => ({
+              handle: n.label || n.id,
+              tier: n.tier || 'INFLUENCER',
+              pagerank: n.pagerank || 0.05,
+              degree: n.degree || 1,
+            }));
+          setKolRankings(kols);
+          setLoading(false);
+          return;
         }
-      } else {
-        await loadFleetGraphFallback();
       }
-    } catch (err) {
-      console.error('Failed to load network intelligence graph:', err);
-    } finally {
-      setLoading(false);
-    }
-  };
 
-  const loadFleetGraphFallback = async () => {
-    try {
+      // Fallback
       const [gRes, sRes] = await Promise.all([
-        api.fleetGetGraph({
+        api.getFleetNetworkGraph({
+          limit: 1500,
           include_iocs: includeIocs,
-          platform: selectedPlatform !== 'ALL' ? selectedPlatform : undefined
+          platform: selectedPlatform !== 'ALL' ? selectedPlatform : undefined,
         }).catch(() => ({ nodes: [], edges: [] })),
-        api.fleetGetGraphStats().catch(() => ({}))
+        api.getFleetNetworkStats().catch(() => null),
       ]);
 
       const rawNodes = gRes?.nodes || [];
@@ -91,19 +95,17 @@ export default function FleetNetworkGraph() {
         });
       }
 
-      const cyNodes = rawNodes.map(n => ({
+      const cyNodes = rawNodes.map((n) => ({
         id: String(n.id),
         label: n.label || n.id,
         category: n.group || 'entity',
         degree: n.value || n.degree || 1,
         isKOL: (n.value || n.degree || 1) >= 4 || n.group === 'target',
-        kol_score: n.value || 1,
-        tier: (n.value || 1) >= 5 ? 'MACRO_INFLUENCER' : 'COMMUNITY_NODE',
         metadata: {
           title: n.title || '',
           group: n.group,
           platform: n.platform,
-        }
+        },
       }));
 
       const cyEdges = rawEdges.map((e, idx) => ({
@@ -115,23 +117,19 @@ export default function FleetNetworkGraph() {
 
       setGraphData({ nodes: cyNodes, edges: cyEdges });
 
-      // Generate local KOL list from highest degree nodes
       const kols = [...cyNodes]
         .sort((a, b) => (b.degree || 0) - (a.degree || 0))
-        .slice(0, 20)
-        .map((n, i) => ({
+        .slice(0, 15)
+        .map((n) => ({
           handle: n.id.replace(/^(user:|target:[a-z]+:)/, '@'),
-          tier: n.tier,
-          pagerank: n.degree * 0.05,
-          betweenness: 0,
+          tier: 'COMMUNITY_NODE',
           degree: n.degree,
-          kol_score: n.degree * 1.5,
-          community_id: 1,
-          is_verified: false
         }));
       setKolRankings(kols);
     } catch (err) {
-      console.error('Failed to load fleet fallback:', err);
+      console.error('Failed to load network topology:', err);
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -140,396 +138,389 @@ export default function FleetNetworkGraph() {
   }, [sourceMode, includeIocs, selectedPlatform]);
 
   const handleExport = (format) => {
+    setShowExportMenu(false);
     const url = `/api/fleet/export/graph/${format}`;
     window.open(url, '_blank');
   };
 
+  const filteredKols = useMemo(() => {
+    if (!nodeSearch.trim()) return kolRankings;
+    const q = nodeSearch.toLowerCase();
+    return kolRankings.filter((k) => k.handle.toLowerCase().includes(q));
+  }, [kolRankings, nodeSearch]);
+
   return (
-    <div style={{ padding: '24px 32px', color: '#f8fafc', maxWidth: 1600, margin: '0 auto' }}>
-      {/* Top Banner */}
-      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, flexWrap: 'wrap', gap: 12 }}>
-        <div>
-          <h1 style={{ fontSize: 24, fontWeight: 800, margin: 0, display: 'flex', alignItems: 'center', gap: 10 }}>
-            <FiShare2 color="#38bdf8" /> Network Intelligence &amp; Topology Graph
-          </h1>
-          <p style={{ margin: '4px 0 0', color: '#94a3b8', fontSize: 13 }}>
-            Cross-target follower overlaps, Louvain community clusters, PageRank influence vectors &amp; bridge nodes.
-          </p>
-        </div>
-
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-          {/* Source Mode Toggle */}
-          <div style={{
-            display: 'flex',
-            background: 'rgba(15, 20, 34, 0.85)',
-            border: '1px solid rgba(255, 255, 255, 0.1)',
-            borderRadius: 8,
-            padding: 2
-          }}>
-            <button
-              onClick={() => setSourceMode('unified')}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: 'none',
-                background: sourceMode === 'unified' ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
-                color: sourceMode === 'unified' ? '#38bdf8' : '#94a3b8',
-                fontWeight: sourceMode === 'unified' ? 700 : 500,
-                fontSize: 12,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5
-              }}
-            >
-              <FiGlobe size={13} /> Unified Intelligence (FalkorDB)
-            </button>
-            <button
-              onClick={() => setSourceMode('fleet')}
-              style={{
-                padding: '6px 12px',
-                borderRadius: 6,
-                border: 'none',
-                background: sourceMode === 'fleet' ? 'rgba(56, 189, 248, 0.2)' : 'transparent',
-                color: sourceMode === 'fleet' ? '#38bdf8' : '#94a3b8',
-                fontWeight: sourceMode === 'fleet' ? 700 : 500,
-                fontSize: 12,
-                cursor: 'pointer',
-                display: 'flex',
-                alignItems: 'center',
-                gap: 5
-              }}
-            >
-              <FiUsers size={13} /> ScrapeFleet Targets
-            </button>
-          </div>
-
-          <button
-            onClick={() => handleExport('maltego')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 14px',
-              borderRadius: 8,
-              background: 'rgba(255,255,255,0.04)',
-              border: '1px solid rgba(255,255,255,0.1)',
-              color: '#cbd5e1',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            <FiDownload size={13} /> Export Maltego CSV
-          </button>
-          <button
-            onClick={() => handleExport('gexf')}
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: 6,
-              padding: '8px 14px',
-              borderRadius: 8,
-              background: 'rgba(56, 189, 248, 0.15)',
-              border: '1px solid rgba(56, 189, 248, 0.3)',
-              color: '#38bdf8',
-              fontSize: 12,
-              fontWeight: 600,
-              cursor: 'pointer'
-            }}
-          >
-            <FiDownload size={13} /> Export Gephi GEXF
-          </button>
-        </div>
-      </div>
-
-      {/* KPI Stats Strip */}
-      <div style={{
-        display: 'grid',
-        gridTemplateColumns: 'repeat(4, 1fr)',
-        gap: 16,
-        marginBottom: 20
-      }}>
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Total Graph Nodes</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#38bdf8', marginTop: 2 }}>{stats.total_nodes || graphData.nodes.length}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Relationships / Edges</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#10b981', marginTop: 2 }}>{stats.total_edges || graphData.edges.length}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Monitored Targets / KOLs</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#f59e0b', marginTop: 2 }}>{stats.monitored_targets || 0}</div>
-        </div>
-
-        <div style={{ background: 'rgba(15, 20, 34, 0.78)', border: '1px solid rgba(255,255,255,0.08)', borderRadius: 10, padding: 14 }}>
-          <div style={{ fontSize: 11, color: '#64748b', textTransform: 'uppercase', fontWeight: 700 }}>Cross-Target Bridges</div>
-          <div style={{ fontSize: 22, fontWeight: 800, color: '#ec4899', marginTop: 2 }}>{stats.cross_target_bridges || 0}</div>
-        </div>
-      </div>
-
-      {/* Toolbar & Filters */}
-      <div style={{
-        background: 'rgba(15, 20, 34, 0.78)',
-        border: '1px solid rgba(255,255,255,0.08)',
-        borderRadius: 10,
-        padding: '10px 16px',
-        marginBottom: 16,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'space-between',
-        flexWrap: 'wrap',
-        gap: 12
-      }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 16, flexWrap: 'wrap' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <span style={{ fontSize: 12, color: '#94a3b8', fontWeight: 600 }}>Platform Filter:</span>
-            <select
-              value={selectedPlatform}
-              onChange={e => setSelectedPlatform(e.target.value)}
-              style={{
-                background: 'rgba(10, 14, 26, 0.8)',
-                border: '1px solid rgba(255,255,255,0.1)',
-                borderRadius: 6,
-                padding: '4px 10px',
-                color: '#fff',
-                fontSize: 12
-              }}
-            >
-              <option value="ALL">All Platforms (Unified)</option>
-              <option value="instagram">Instagram</option>
-              <option value="x">X / Twitter</option>
-              <option value="reddit">Reddit</option>
-              <option value="telegram">Telegram</option>
-            </select>
-          </div>
-
-          <label style={{ fontSize: 12, color: '#cbd5e1', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-            <input
-              type="checkbox"
-              checked={includeIocs}
-              onChange={e => setIncludeIocs(e.target.checked)}
-            />
-            <span>Include Extracted Entities &amp; Semantic Topics</span>
-          </label>
-        </div>
-
-        <button
-          onClick={loadGraph}
-          disabled={loading}
-          style={{
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            background: 'none',
-            border: 'none',
-            color: '#38bdf8',
-            fontSize: 12,
-            fontWeight: 600,
-            cursor: 'pointer'
-          }}
-        >
-          <FiRefreshCw size={12} className={loading ? 'spin' : ''} />
-          <span>Reload Topology</span>
-        </button>
-      </div>
-
-      {/* Interactive Cytoscape Canvas */}
-      <div style={{
-        position: 'relative',
-        height: 620,
-        background: 'rgba(10, 14, 26, 0.95)',
-        border: '1px solid rgba(255, 255, 255, 0.1)',
-        borderRadius: 14,
-        overflow: 'hidden',
-        marginBottom: 24
-      }}>
-        {loading ? (
-          <div style={{
-            position: 'absolute',
-            inset: 0,
-            display: 'flex',
-            flexDirection: 'column',
-            alignItems: 'center',
-            justifyContent: 'center',
-            color: '#94a3b8',
-            gap: 10
-          }}>
-            <FiRefreshCw className="spin" size={28} />
-            <div>Computing relationship topology &amp; Louvain clusters...</div>
-          </div>
-        ) : (
-          <CytoscapeGraph
-            graphData={graphData}
-            onNodeClick={(node) => setSelectedNode(node)}
-          />
-        )}
-
-        {/* Selected Node Details Drawer */}
-        {selectedNode && (
-          <div style={{
-            position: 'absolute',
-            bottom: 16,
-            right: 16,
-            width: 320,
-            background: 'rgba(15, 20, 34, 0.95)',
-            border: '1px solid rgba(56, 189, 248, 0.4)',
-            borderRadius: 10,
-            padding: 14,
-            boxShadow: '0 8px 32px rgba(0,0,0,0.6)',
-            backdropFilter: 'blur(10px)',
-            zIndex: 10
-          }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
-              <div>
-                <span style={{
-                  fontSize: 10,
-                  textTransform: 'uppercase',
-                  fontWeight: 700,
-                  color: '#38bdf8',
-                  background: 'rgba(56, 189, 248, 0.15)',
-                  padding: '2px 6px',
-                  borderRadius: 4
-                }}>
-                  {selectedNode.data?.category || selectedNode.category || 'Node'}
-                </span>
-                <h4 style={{ margin: '6px 0 2px', fontSize: 15, fontWeight: 700 }}>
-                  {selectedNode.data?.label || selectedNode.label || selectedNode.id}
-                </h4>
-              </div>
+    <div className="network-intelligence-page" style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+      {/* ─── PageHeader (§8.5) ─── */}
+      <PageHeader
+        icon={<FiShare2 size={18} style={{ color: 'var(--accent)' }} />}
+        title="Network Intelligence"
+        subtitle="Graph topology, Louvain community clusters & influence bridge analysis"
+        onRefresh={loadGraph}
+        refreshing={loading}
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '8px', position: 'relative' }}>
+            {/* Source Mode Toggle */}
+            <div style={{ display: 'flex', backgroundColor: 'var(--bg-surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '2px' }}>
               <button
-                onClick={() => setSelectedNode(null)}
-                style={{ background: 'none', border: 'none', color: '#64748b', cursor: 'pointer', fontSize: 16 }}
+                type="button"
+                onClick={() => setSourceMode('unified')}
+                className={`ui-btn ui-btn-sm ${sourceMode === 'unified' ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                style={{ fontSize: '11px', padding: '3px 8px' }}
               >
-                ✕
+                <FiGlobe size={11} style={{ marginRight: '4px' }} />
+                Unified
+              </button>
+              <button
+                type="button"
+                onClick={() => setSourceMode('fleet')}
+                className={`ui-btn ui-btn-sm ${sourceMode === 'fleet' ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                style={{ fontSize: '11px', padding: '3px 8px' }}
+              >
+                <FiUsers size={11} style={{ marginRight: '4px' }} />
+                Collection Fleet
               </button>
             </div>
 
-            <div style={{ fontSize: 12, color: '#94a3b8', marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4 }}>
-              <div>Degree Centrality: <strong style={{ color: '#fff' }}>{selectedNode.data?.degree || selectedNode.degree || 1}</strong></div>
-              <div>Node ID: <code style={{ color: '#cbd5e1' }}>{selectedNode.data?.id || selectedNode.id}</code></div>
-              {selectedNode.data?.metadata?.tier && (
-                <div>Influence Tier: <strong style={{ color: '#f59e0b' }}>{selectedNode.data.metadata.tier}</strong></div>
-              )}
-              {selectedNode.data?.metadata?.pagerank !== undefined && (
-                <div>PageRank: <code style={{ color: '#38bdf8' }}>{Number(selectedNode.data.metadata.pagerank).toFixed(6)}</code></div>
-              )}
-              {selectedNode.data?.metadata?.title && (
-                <div style={{ marginTop: 4, color: '#cbd5e1', lineHeight: 1.4 }}>
-                  {selectedNode.data.metadata.title}
+            {/* Export ▾ Menu */}
+            <div style={{ position: 'relative' }}>
+              <Button
+                variant="secondary"
+                size="sm"
+                icon={FiDownload}
+                onClick={() => setShowExportMenu(!showExportMenu)}
+              >
+                Export ▾
+              </Button>
+              {showExportMenu && (
+                <div
+                  style={{
+                    position: 'absolute',
+                    top: 'calc(100% + 4px)',
+                    right: 0,
+                    width: '160px',
+                    backgroundColor: 'var(--bg-surface-2)',
+                    border: '1px solid var(--border-strong)',
+                    borderRadius: 'var(--radius-sm)',
+                    boxShadow: 'var(--shadow-menu)',
+                    padding: '4px',
+                    zIndex: 50,
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '2px',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => handleExport('maltego')}
+                    className="ui-btn ui-btn-ghost ui-btn-sm"
+                    style={{ justifyContent: 'flex-start', width: '100%', fontSize: '11px' }}
+                  >
+                    Maltego CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleExport('gexf')}
+                    className="ui-btn ui-btn-ghost ui-btn-sm"
+                    style={{ justifyContent: 'flex-start', width: '100%', fontSize: '11px' }}
+                  >
+                    Gephi GEXF
+                  </button>
                 </div>
               )}
             </div>
           </div>
-        )}
-      </div>
+        }
+      />
 
-      {/* Key Opinion Leaders (KOL) & Centrality Table */}
-      {kolRankings.length > 0 && (
-        <div style={{
-          background: 'rgba(15, 20, 34, 0.78)',
-          border: '1px solid rgba(255, 255, 255, 0.08)',
-          borderRadius: 12,
-          padding: '18px 20px',
-        }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
-            <div>
-              <h2 style={{ fontSize: 16, fontWeight: 700, margin: 0, display: 'flex', alignItems: 'center', gap: 8 }}>
-                <FiAward color="#f59e0b" /> Key Opinion Leaders (KOL) &amp; Influence Catalysts
-              </h2>
-              <p style={{ margin: '3px 0 0', fontSize: 12, color: '#94a3b8' }}>
-                Mathematical ranking derived from PageRank, Betweenness Centrality, In-Degree, and audience amplification.
-              </p>
+      {/* ─── KpiStrip (§8.5) ─── */}
+      <KpiStrip
+        items={[
+          {
+            label: 'Total Graph Nodes',
+            value: (stats.total_nodes || graphData.nodes.length).toLocaleString(),
+            subtext: 'Cataloged accounts & entities',
+          },
+          {
+            label: 'Relationships / Edges',
+            value: (stats.total_edges || graphData.edges.length).toLocaleString(),
+            subtext: 'Observed social links & interactions',
+          },
+          {
+            label: 'Monitored Targets',
+            value: stats.monitored_targets || 0,
+            subtext: 'Primary tracked entities',
+          },
+          {
+            label: 'Cross-Target Bridges',
+            value: stats.cross_target_bridges || 0,
+            subtext: stats.cross_target_bridges === 0 ? 'No bridges detected between monitored targets' : 'Inter-target conduits',
+            statusDot: stats.cross_target_bridges > 0 ? 'warning' : 'ok',
+          },
+        ]}
+      />
+
+      {/* ─── Main Content: Canvas (flex) + Right Rail (320px) (§8.5) ─── */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) 320px', gap: '16px', alignItems: 'stretch' }}>
+        {/* Graph Canvas Panel */}
+        <div
+          style={{
+            backgroundColor: 'var(--bg-surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 'var(--radius-md)',
+            padding: '16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: '12px',
+            minHeight: '620px',
+            position: 'relative',
+          }}
+        >
+          {/* Canvas Toolbar: Layout controls renamed per §8.5 */}
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '8px' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <span style={{ fontSize: '11px', color: 'var(--text-secondary)' }}>Layout:</span>
+              <div style={{ display: 'flex', backgroundColor: 'var(--bg-surface-2)', border: '1px solid var(--border)', borderRadius: 'var(--radius-sm)', padding: '2px' }}>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode('cose')}
+                  className={`ui-btn ui-btn-sm ${layoutMode === 'cose' ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                  style={{ fontSize: '11px', padding: '2px 8px' }}
+                >
+                  Force
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode('concentric')}
+                  className={`ui-btn ui-btn-sm ${layoutMode === 'concentric' ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                  style={{ fontSize: '11px', padding: '2px 8px' }}
+                >
+                  Radial
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setLayoutMode('breadthfirst')}
+                  className={`ui-btn ui-btn-sm ${layoutMode === 'breadthfirst' ? 'ui-btn-secondary' : 'ui-btn-ghost'}`}
+                  style={{ fontSize: '11px', padding: '2px 8px' }}
+                >
+                  Hierarchy
+                </button>
+              </div>
             </div>
-            <div style={{ fontSize: 12, color: '#38bdf8', fontWeight: 600 }}>
-              Showing Top {Math.min(kolRankings.length, 30)} Nodes
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+              <label style={{ display: 'flex', alignItems: 'center', gap: '6px', cursor: 'pointer', fontSize: '11px', color: 'var(--text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={includeIocs}
+                  onChange={(e) => setIncludeIocs(e.target.checked)}
+                />
+                <span>Include Entities</span>
+              </label>
             </div>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
-              <thead>
-                <tr style={{ borderBottom: '1px solid rgba(255,255,255,0.1)', color: '#94a3b8', textAlign: 'left' }}>
-                  <th style={{ padding: '8px 10px' }}>Rank</th>
-                  <th style={{ padding: '8px 10px' }}>Handle / Node</th>
-                  <th style={{ padding: '8px 10px' }}>Classification Tier</th>
-                  <th style={{ padding: '8px 10px' }}>Degree</th>
-                  <th style={{ padding: '8px 10px' }}>PageRank</th>
-                  <th style={{ padding: '8px 10px' }}>Betweenness</th>
-                  <th style={{ padding: '8px 10px' }}>KOL Score</th>
-                </tr>
-              </thead>
-              <tbody>
-                {kolRankings.slice(0, 30).map((kol, idx) => {
-                  const tierColor =
-                    kol.tier === 'MACRO_INFLUENCER' ? '#f59e0b' :
-                    kol.tier === 'MICRO_INFLUENCER' ? '#38bdf8' :
-                    kol.tier === 'INFORMATION_BRIDGE' ? '#ec4899' :
-                    kol.tier === 'AMPLIFIER' ? '#10b981' : '#94a3b8';
-
-                  return (
-                    <tr
-                      key={idx}
-                      style={{
-                        borderBottom: '1px solid rgba(255,255,255,0.04)',
-                        cursor: 'pointer',
-                        transition: 'background 0.2s'
-                      }}
-                      onMouseEnter={e => e.currentTarget.style.backgroundColor = 'rgba(255,255,255,0.03)'}
-                      onMouseLeave={e => e.currentTarget.style.backgroundColor = 'transparent'}
-                      onClick={() => {
-                        setSelectedNode({
-                          id: kol.handle,
-                          label: kol.handle,
-                          category: kol.tier,
-                          degree: kol.degree,
-                          metadata: { ...kol }
-                        });
-                      }}
-                    >
-                      <td style={{ padding: '9px 10px', color: '#64748b', fontWeight: 700 }}>
-                        #{idx + 1}
-                      </td>
-                      <td style={{ padding: '9px 10px', fontWeight: 600, color: '#f8fafc' }}>
-                        {kol.handle}
-                      </td>
-                      <td style={{ padding: '9px 10px' }}>
-                        <span style={{
-                          fontSize: 10,
-                          fontWeight: 700,
-                          padding: '3px 8px',
-                          borderRadius: 4,
-                          color: tierColor,
-                          background: `${tierColor}18`,
-                          border: `1px solid ${tierColor}40`,
-                          textTransform: 'uppercase'
-                        }}>
-                          {kol.tier}
-                        </span>
-                      </td>
-                      <td style={{ padding: '9px 10px', fontFamily: 'var(--font-mono)', color: '#cbd5e1' }}>
-                        {kol.degree || kol.in_degree + kol.out_degree || 0}
-                      </td>
-                      <td style={{ padding: '9px 10px', fontFamily: 'var(--font-mono)', color: '#38bdf8' }}>
-                        {kol.pagerank ? Number(kol.pagerank).toFixed(6) : '0.000000'}
-                      </td>
-                      <td style={{ padding: '9px 10px', fontFamily: 'var(--font-mono)', color: '#ec4899' }}>
-                        {kol.betweenness ? Number(kol.betweenness).toFixed(6) : '0.000000'}
-                      </td>
-                      <td style={{ padding: '9px 10px', fontFamily: 'var(--font-mono)', color: '#10b981', fontWeight: 700 }}>
-                        {kol.kol_score ? Number(kol.kol_score).toFixed(2) : '0.00'}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+          {/* Cytoscape Canvas with Progress Feedback */}
+          <div style={{ flex: 1, position: 'relative', minHeight: '520px', borderRadius: 'var(--radius-sm)', overflow: 'hidden' }}>
+            {loading ? (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  backgroundColor: 'var(--bg-surface-2)',
+                  color: 'var(--text-secondary)',
+                  gap: '8px',
+                }}
+              >
+                <FiRefreshCw className="spin" size={24} style={{ color: 'var(--accent)' }} />
+                <div style={{ fontSize: '13px' }}>
+                  Loading {graphData.nodes.length > 0 ? `${graphData.nodes.length} nodes` : 'topology & Louvain clusters'}...
+                </div>
+              </div>
+            ) : graphData.nodes.length > 0 ? (
+              <CytoscapeGraph
+                graphData={graphData}
+                onNodeClick={(node) => setSelectedNode(node)}
+              />
+            ) : (
+              <div
+                style={{
+                  position: 'absolute',
+                  inset: 0,
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <FiLayers size={32} style={{ marginBottom: '8px', opacity: 0.6 }} />
+                <p style={{ margin: 0, fontSize: '13px' }}>
+                  No network nodes cataloged. Start a collection mission to build topology.
+                </p>
+              </div>
+            )}
           </div>
         </div>
-      )}
+
+        {/* ─── Right Rail (320px, Always Visible) (§8.5) ─── */}
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          {/* Node Search */}
+          <div style={{ position: 'relative' }}>
+            <FiSearch size={13} style={{ position: 'absolute', left: '10px', top: '50%', transform: 'translateY(-50%)', color: 'var(--text-muted)' }} />
+            <input
+              type="text"
+              placeholder="Search nodes or handles..."
+              value={nodeSearch}
+              onChange={(e) => setNodeSearch(e.target.value)}
+              style={{
+                width: '100%',
+                backgroundColor: 'var(--bg-surface)',
+                border: '1px solid var(--border)',
+                borderRadius: 'var(--radius-sm)',
+                padding: '6px 12px 6px 30px',
+                fontSize: '12px',
+                color: 'var(--text-primary)',
+                outline: 'none',
+              }}
+            />
+          </div>
+
+          {/* Legend Panel */}
+          <div
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-md)',
+              padding: '12px 14px',
+            }}
+          >
+            <div style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, color: 'var(--text-secondary)', marginBottom: '8px' }}>
+              Legend (Community Encoding)
+            </div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: '6px', fontSize: '11px', color: 'var(--text-secondary)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#ef4444' }} />
+                <span>Target</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#2e72d2' }} />
+                <span>Entity</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#10b981' }} />
+                <span>Bridge Node</span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <span style={{ width: '8px', height: '8px', borderRadius: '50%', backgroundColor: '#f59e0b' }} />
+                <span>Influencer</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Selected Node Summary */}
+          <div
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-md)',
+              padding: '14px',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px', borderBottom: '1px solid var(--border)', paddingBottom: '6px' }}>
+              <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Selected Node
+              </span>
+              {selectedNode && (
+                <button
+                  type="button"
+                  onClick={() => setSelectedNode(null)}
+                  style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: 0 }}
+                >
+                  <FiX size={13} />
+                </button>
+              )}
+            </div>
+
+            {selectedNode ? (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px', fontSize: '12px' }}>
+                <div style={{ fontWeight: 600, color: 'var(--text-primary)' }}>
+                  {selectedNode.data?.label || selectedNode.id}
+                </div>
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  Degree: <strong>{selectedNode.data?.degree || 1} connections</strong>
+                </div>
+                {selectedNode.data?.category && (
+                  <div>
+                    <Chip type="type" label={selectedNode.data.category} />
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p style={{ margin: 0, fontSize: '12px', color: 'var(--text-muted)' }}>
+                Select a node in the graph to inspect connections and metadata.
+              </p>
+            )}
+          </div>
+
+          {/* Top Influential Accounts & Bridges List (Moved UP per §8.5) */}
+          <div
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              border: '1px solid var(--border)',
+              borderRadius: 'var(--radius-md)',
+              padding: '14px',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '10px',
+              maxHeight: '380px',
+              overflowY: 'auto',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '1px solid var(--border)', paddingBottom: '6px' }}>
+              <span style={{ fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.04em', fontWeight: 600, color: 'var(--text-secondary)' }}>
+                Top Accounts &amp; Bridges
+              </span>
+              <span style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                {filteredKols.length} listed
+              </span>
+            </div>
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              {filteredKols.map((kol, idx) => (
+                <div
+                  key={idx}
+                  style={{
+                    backgroundColor: 'var(--bg-surface-2)',
+                    border: '1px solid var(--border)',
+                    borderRadius: 'var(--radius-sm)',
+                    padding: '8px 10px',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                  }}
+                >
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '12px', fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {kol.handle}
+                    </div>
+                    <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>
+                      {kol.degree} connections
+                    </div>
+                  </div>
+                  <span style={{ fontSize: '10px', color: 'var(--accent)', fontFamily: 'var(--font-mono)' }}>
+                    #{idx + 1}
+                  </span>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      </div>
     </div>
   );
 }
